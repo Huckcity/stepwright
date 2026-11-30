@@ -166,5 +166,6 @@ OpenCascade computation rather than trusted to Stepwright.
 
 ## License
 
-MIT. The benchmark corpora keep their own licences and are not part of this repository; the
+MIT, except the Blender add-on in `blender/stepwright_importer`, which is GPL-3.0-or-later as the
+Blender Extensions platform requires (it bundles the MIT library). The benchmark corpora keep their own licences and are not part of this repository; the
 synthetic fixtures in `tests/fixtures` are MIT.

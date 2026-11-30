@@ -9,7 +9,7 @@ type = "add-on"
 website = "https://github.com/Huckcity/stepwright"
 tags = ["Import-Export"]
 blender_version_min = "4.2.0"
-license = ["SPDX:MIT"]
+license = ["SPDX:GPL-3.0-or-later"]
 copyright = ["2026 Stepwright contributors"]
 
 platforms = ["windows-x64", "macos-arm64", "macos-x64", "linux-x64"]

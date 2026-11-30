@@ -16,6 +16,7 @@ manifest = re.sub(r"wheels = \[\]", "wheels = [\n  %s\n]" % listed, manifest)
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
     z.writestr("blender_manifest.toml", manifest)
     z.write(os.path.join(src, "__init__.py"), "__init__.py")
+    z.write(os.path.join(src, "LICENSE"), "LICENSE")
     for w in wheels:
         z.write(w, "wheels/" + os.path.basename(w))
 print("wrote", out, "with", len(wheels), "wheels")

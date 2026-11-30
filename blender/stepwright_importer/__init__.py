@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The Blender add-on is GPL-3.0-or-later (required for Blender add-ons); the bundled stepwright
+# library and wheels are MIT.
 """Stepwright importer: STEP (AP203/214/242) and IGES into Blender, no OpenCascade needed."""
 import os
 import time

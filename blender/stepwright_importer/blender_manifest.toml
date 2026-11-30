@@ -1,0 +1,19 @@
+schema_version = "1.0.0"
+
+id = "stepwright_importer"
+version = "0.1.0"
+name = "Stepwright STEP/IGES Importer"
+tagline = "Import STEP and IGES CAD files as clean, watertight meshes"
+maintainer = "Stepwright contributors"
+type = "add-on"
+website = "https://github.com/Huckcity/stepwright"
+tags = ["Import-Export"]
+blender_version_min = "4.2.0"
+license = ["SPDX:MIT"]
+copyright = ["2026 Stepwright contributors"]
+
+# Platform wheels are added by the build script (blender/build.py)
+wheels = []
+
+[permissions]
+files = "Read STEP/IGES files chosen in the file browser"

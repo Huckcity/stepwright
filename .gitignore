@@ -9,3 +9,5 @@ bench/out/
 bench/runs/
 *.pyc
 __pycache__/
+/target-wasm
+site/pkg/

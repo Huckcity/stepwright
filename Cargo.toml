@@ -31,3 +31,13 @@ opt-level = 3
 debug = 1
 lto = "thin"
 codegen-units = 4
+
+[workspace]
+members = [".", "bindings/wasm", "bindings/python"]
+
+[profile.wasm]
+inherits = "release"
+debug = 0
+lto = true
+codegen-units = 1
+panic = "abort"

@@ -1,0 +1,14 @@
+[package]
+name = "stepwright-wasm"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "WebAssembly bindings for stepwright (browser STEP/IGES viewer and converter)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+stepwright = { path = "../..", default-features = false }
+wasm-bindgen = "=0.2.130"

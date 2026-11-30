@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stepwright — open STEP &amp; IGES files in your browser, convert to STL, GLB, OBJ, 3MF</title>
+<meta name="description" content="Free STEP and IGES viewer and converter that runs entirely in your browser. Pure Rust B-rep tessellator compiled to WebAssembly: watertight meshes, assemblies, colours. Export STL, GLB, OBJ, PLY, 3MF. Files never leave your computer.">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect x=%221%22 y=%221%22 width=%2214%22 height=%2214%22 fill=%22%23f4f0e6%22 stroke=%22%2315233f%22 stroke-width=%222%22/%3E%3Crect x=%229%22 y=%229%22 width=%224%22 height=%224%22 fill=%22%23e4572e%22/%3E%3C/svg%3E">
+<script type="importmap">{"imports":{"three":"./vendor/three/three.module.min.js","three/addons/":"./vendor/three/addons/"}}</script>
+</head>
+<body>
+<div class="sheet">
+  <header class="titleblock">
+    <div class="tb-cell tb-name"><span class="tb-label">PROJECT</span><h1>Stepwright</h1><p class="tb-sub">STEP &amp; IGES → mesh, in your browser</p></div>
+    <div class="tb-cell"><span class="tb-label">ENGINE</span><span class="tb-value">Rust · WebAssembly <span id="ver"></span></span></div>
+    <div class="tb-cell"><span class="tb-label">FORMATS IN</span><span class="tb-value">STEP AP203/214/242 · IGES 5.3</span></div>
+    <div class="tb-cell"><span class="tb-label">PRIVACY</span><span class="tb-value">Files stay on this device</span></div>
+    <div class="tb-cell"><span class="tb-label">SHEET</span><span class="tb-value">1 / 1</span></div>
+  </header>
+
+  <main class="layout">
+    <aside class="panel left">
+      <label class="drop" id="drop">
+        <input type="file" id="file" accept=".step,.stp,.igs,.iges,.STEP,.STP,.IGS,.IGES" hidden>
+        <svg class="drop-mark" width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="10" fill="none" stroke="currentColor" stroke-width="2"/><path d="M17 1v10M17 23v10M1 17h10M23 17h10" stroke="currentColor" stroke-width="2"/></svg>
+        <strong>Drop a STEP or IGES file</strong>
+        <span>or click to choose · .step .stp .igs .iges</span>
+      </label>
+
+      <section>
+        <h2><span class="num">01</span> Samples</h2>
+        <div class="samples" id="samples"></div>
+      </section>
+
+      <section>
+        <h2><span class="num">02</span> Tessellation</h2>
+        <label class="field">Chordal tolerance <output id="tolout"></output>
+          <input type="range" id="tol" min="0" max="4" step="1" value="2">
+        </label>
+        <div class="scale"><span>coarse</span><span>fine</span></div>
+        <label class="field">Angular tolerance <output id="angout"></output>
+          <input type="range" id="ang" min="5" max="45" step="1" value="20">
+        </label>
+      </section>
+
+      <section>
+        <h2><span class="num">03</span> Export</h2>
+        <div class="exports">
+          <button data-fmt="stl" disabled>STL</button>
+          <button data-fmt="glb" disabled>GLB</button>
+          <button data-fmt="3mf" disabled>3MF</button>
+          <button data-fmt="obj" disabled>OBJ</button>
+          <button data-fmt="ply" disabled>PLY</button>
+        </div>
+        <p class="note">STL, OBJ, PLY, 3MF in millimetres; GLB in metres, Y-up.</p>
+      </section>
+    </aside>
+
+    <section class="stage">
+      <div class="frame">
+        <div class="zones zones-top"><span>A</span><span>B</span><span>C</span><span>D</span><span>E</span><span>F</span></div>
+        <div class="zones zones-left"><span>1</span><span>2</span><span>3</span><span>4</span></div>
+        <div id="viewport"></div>
+        <div class="status" id="status">Choose a file or a sample to begin.</div>
+        <div class="busy" id="busy" hidden><div class="spinner"></div><span id="busytext">Reading…</span></div>
+        <div class="viewtools">
+          <button id="fit" title="Fit view">Fit</button>
+          <button id="edges" title="Toggle wireframe">Mesh</button>
+          <button id="iso" title="Isometric view">Iso</button>
+        </div>
+      </div>
+    </section>
+
+    <aside class="panel right">
+      <section>
+        <h2><span class="num">04</span> Measurements</h2>
+        <table class="meas" id="meas">
+          <tr><th>Source</th><td id="m-source">—</td></tr>
+          <tr><th>Faces</th><td id="m-faces">—</td></tr>
+          <tr><th>Solids</th><td id="m-solids">—</td></tr>
+          <tr><th>Watertight</th><td id="m-water">—</td></tr>
+          <tr><th>Triangles</th><td id="m-tris">—</td></tr>
+          <tr><th>Volume</th><td id="m-vol">—</td></tr>
+          <tr><th>Area</th><td id="m-area">—</td></tr>
+          <tr><th>Size</th><td id="m-size">—</td></tr>
+          <tr><th>Read</th><td id="m-read">—</td></tr>
+          <tr><th>Tessellate</th><td id="m-tess">—</td></tr>
+        </table>
+      </section>
+      <section>
+        <h2><span class="num">05</span> Parts</h2>
+        <ul class="parts" id="parts"><li class="empty">No model loaded</li></ul>
+      </section>
+    </aside>
+  </main>
+
+  <footer class="foot">
+    <span>Stepwright is open source (MIT). Every mesh is checked for watertightness; accuracy is benchmarked against OpenCascade.</span>
+    <a href="https://github.com/Huckcity/stepwright">github.com/Huckcity/stepwright</a>
+  </footer>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

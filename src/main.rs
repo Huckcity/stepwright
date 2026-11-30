@@ -51,7 +51,12 @@ fn main() {
             "-o" | "--output" => output = Some(next(&mut i)),
             "--tol" => tol_mm = next(&mut i).parse().ok(),
             "--rel" => opts.relative = next(&mut i).parse().unwrap_or(opts.relative),
-            "--angle" => opts.angular = next(&mut i).parse::<f64>().map(|d| d.to_radians()).unwrap_or(opts.angular),
+            "--angle" => {
+                opts.angular = next(&mut i)
+                    .parse::<f64>()
+                    .map(|d| d.to_radians())
+                    .unwrap_or(opts.angular)
+            }
             "--report" => report = Some(next(&mut i)),
             "--ascii" => ascii = true,
             "--zup" => zup = true,
@@ -87,11 +92,21 @@ fn main() {
     let t_tess = t0.elapsed().as_secs_f64() - t_read;
     let insts = model.instances();
     let failed: usize = tess.meshes.iter().map(|m| m.failed_faces.len()).sum();
-    let tris: usize = insts.iter().map(|i| tess.meshes[i.body].mesh.indices.len()).sum();
+    let tris: usize = insts
+        .iter()
+        .map(|i| tess.meshes[i.body].mesh.indices.len())
+        .sum();
     if info {
         println!("file: {input}");
         println!("source: {}  schema: {}", model.source_system, model.schema);
-        println!("faces: {}  edges: {}  bodies: {}  instances: {}  nodes: {}", model.faces.len(), model.edges.len(), model.bodies.len(), insts.len(), model.nodes.len());
+        println!(
+            "faces: {}  edges: {}  bodies: {}  instances: {}  nodes: {}",
+            model.faces.len(),
+            model.edges.len(),
+            model.bodies.len(),
+            insts.len(),
+            model.nodes.len()
+        );
         println!("mm per unit: {}", stepwright::native_to_mm(&model));
         for w in model.warnings.iter().take(30) {
             println!("warning: {w}");
@@ -111,7 +126,14 @@ fn main() {
         let scene = tess.export();
         let ext = out.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
         let r = match ext.as_str() {
-            "glb" => export::write_glb(&scene, export::GltfOptions { y_up: !zup, metres: !mm }, &mut w),
+            "glb" => export::write_glb(
+                &scene,
+                export::GltfOptions {
+                    y_up: !zup,
+                    metres: !mm,
+                },
+                &mut w,
+            ),
             "stl" => {
                 if ascii {
                     export::write_stl_ascii(&scene, &mut w)
@@ -138,7 +160,10 @@ fn main() {
         for (k, inst) in insts.iter().enumerate() {
             let mut st = stats::measure(&tess.meshes[inst.body].mesh, &inst.xform);
             if st.bbox.is_empty() {
-                st.bbox = stepwright::math::Aabb { min: stepwright::math::V3::ZERO, max: stepwright::math::V3::ZERO };
+                st.bbox = stepwright::math::Aabb {
+                    min: stepwright::math::V3::ZERO,
+                    max: stepwright::math::V3::ZERO,
+                };
             }
             let b = &model.bodies[inst.body];
             let kind = match b.kind {

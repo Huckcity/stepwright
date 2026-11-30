@@ -101,7 +101,15 @@ impl Model {
         }
         out
     }
-    fn walk(&self, n: usize, parent: Xform, path: &mut Vec<usize>, col: Option<[f32; 4]>, out: &mut Vec<Instance>, depth: usize) {
+    fn walk(
+        &self,
+        n: usize,
+        parent: Xform,
+        path: &mut Vec<usize>,
+        col: Option<[f32; 4]>,
+        out: &mut Vec<Instance>,
+        depth: usize,
+    ) {
         if depth > 64 {
             return;
         }
@@ -110,7 +118,12 @@ impl Model {
         let col = node.color.or(col);
         path.push(n);
         for &b in &node.bodies {
-            out.push(Instance { body: b, xform: x, path: path.clone(), color: self.bodies[b].color.or(col) });
+            out.push(Instance {
+                body: b,
+                xform: x,
+                path: path.clone(),
+                color: self.bodies[b].color.or(col),
+            });
         }
         for &c in &node.children {
             self.walk(c, x, path, col, out, depth + 1);

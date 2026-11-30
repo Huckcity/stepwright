@@ -7,20 +7,48 @@ fn key(p: V3) -> [u64; 3] {
 }
 fn main() {
     let path = std::env::args().nth(1).unwrap();
-    let rel: f64 = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(0.0005);
+    let rel: f64 = std::env::args()
+        .nth(2)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0.0005);
     let model = stepwright::read(&std::fs::read(&path).unwrap()).unwrap();
-    let opts = stepwright::TessOptions { relative: rel, ..Default::default() };
+    let opts = stepwright::TessOptions {
+        relative: rel,
+        ..Default::default()
+    };
     let scale = stepwright::tess::model_scale(&model);
     let tol = rel * scale;
     let ids: Vec<u64> = model.edges.keys().copied().collect();
-    let edges: HashMap<u64, std::sync::Arc<stepwright::tess::EdgePoly>> =
-        ids.iter().map(|&id| (id, std::sync::Arc::new(stepwright::tess::discretize_edge(&model.edges[&id], tol, opts.angular)))).collect();
+    let edges: HashMap<u64, std::sync::Arc<stepwright::tess::EdgePoly>> = ids
+        .iter()
+        .map(|&id| {
+            (
+                id,
+                std::sync::Arc::new(stepwright::tess::discretize_edge(
+                    &model.edges[&id],
+                    tol,
+                    opts.angular,
+                )),
+            )
+        })
+        .collect();
     let mut bad = 0;
     for f in &model.faces {
-        let m = match stepwright::tess::tessellate_face(f, false, &edges, tol, opts.angular, opts.max_face_vertices) {
+        let m = match stepwright::tess::tessellate_face(
+            f,
+            false,
+            &edges,
+            tol,
+            opts.angular,
+            opts.max_face_vertices,
+        ) {
             Ok(m) => m,
             Err(e) => {
-                println!("face #{} {}: FAILED {e}", f.id, f.surface.as_ref().map(|s| s.kind()).unwrap_or("-"));
+                println!(
+                    "face #{} {}: FAILED {e}",
+                    f.id,
+                    f.surface.as_ref().map(|s| s.kind()).unwrap_or("-")
+                );
                 bad += 1;
                 continue;
             }
@@ -61,7 +89,12 @@ fn main() {
                         if cnt.get(&kk).copied().unwrap_or(0) != ecount[eid].min(2) {
                             missing += 1;
                             if std::env::var("FC_VERBOSE").is_ok() {
-                                println!("   seg {:?} -> {:?} used {}", w[0], w[1], cnt.get(&kk).copied().unwrap_or(0));
+                                println!(
+                                    "   seg {:?} -> {:?} used {}",
+                                    w[0],
+                                    w[1],
+                                    cnt.get(&kk).copied().unwrap_or(0)
+                                );
                             }
                         }
                     }
@@ -69,11 +102,34 @@ fn main() {
             }
         }
         // interior edges used once = holes inside the face
-        let boundary_keys: std::collections::HashSet<_> = f.loops.iter().flat_map(|l| match &l.bound {
-            stepwright::model::Bound::Edges(es) => es.iter().flat_map(|(eid, _)| edges[eid].pts.windows(2).map(|w| { let (a, b) = (key(w[0]), key(w[1])); if a < b { (a, b) } else { (b, a) } }).collect::<Vec<_>>()).collect::<Vec<_>>(),
-            _ => vec![],
-        }).collect();
-        let inner_open = cnt.iter().filter(|(k, &c)| c == 1 && !boundary_keys.contains(*k)).count();
+        let boundary_keys: std::collections::HashSet<_> = f
+            .loops
+            .iter()
+            .flat_map(|l| match &l.bound {
+                stepwright::model::Bound::Edges(es) => es
+                    .iter()
+                    .flat_map(|(eid, _)| {
+                        edges[eid]
+                            .pts
+                            .windows(2)
+                            .map(|w| {
+                                let (a, b) = (key(w[0]), key(w[1]));
+                                if a < b {
+                                    (a, b)
+                                } else {
+                                    (b, a)
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .collect::<Vec<_>>(),
+                _ => vec![],
+            })
+            .collect();
+        let inner_open = cnt
+            .iter()
+            .filter(|(k, &c)| c == 1 && !boundary_keys.contains(*k))
+            .count();
         if missing > 0 || inner_open > 0 {
             bad += 1;
             println!("face #{} {} same_sense {}: {missing}/{total} boundary segments wrong, {inner_open} interior open edges, {} tris", f.id, f.surface.as_ref().map(|s| s.kind()).unwrap_or("-"), f.same_sense, m.indices.len());

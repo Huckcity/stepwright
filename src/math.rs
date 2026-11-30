@@ -142,7 +142,12 @@ pub struct Frame {
 
 impl Default for Frame {
     fn default() -> Self {
-        Frame { o: V3::ZERO, x: V3::X, y: V3::Y, z: V3::Z }
+        Frame {
+            o: V3::ZERO,
+            x: V3::X,
+            y: V3::Y,
+            z: V3::Z,
+        }
     }
 }
 
@@ -150,18 +155,17 @@ impl Frame {
     /// Build a frame from an origin, a main axis (z) and a reference direction (x), following the
     /// STEP AXIS2_PLACEMENT_3D rules (x is projected to be perpendicular to z).
     pub fn new(o: V3, z: Option<V3>, xref: Option<V3>) -> Frame {
-        let z = z.map(|z| z.normalized()).filter(|z| z.norm2() > 0.5).unwrap_or(V3::Z);
+        let z = z
+            .map(|z| z.normalized())
+            .filter(|z| z.norm2() > 0.5)
+            .unwrap_or(V3::Z);
         let mut x = match xref {
             Some(r) => r - z * r.dot(z),
             None => V3::ZERO,
         };
         if x.norm2() < 1e-20 {
             // default reference direction per ISO 10303-42 first_proj_axis
-            x = if (z - V3::Z).norm() < 1e-12 || (z + V3::Z).norm() < 1e-12 {
-                V3::X - z * V3::X.dot(z)
-            } else {
-                V3::X - z * V3::X.dot(z)
-            };
+            x = V3::X - z * V3::X.dot(z);
             if x.norm2() < 1e-20 {
                 x = z.any_perp();
             }
@@ -208,13 +212,25 @@ impl Default for Xform {
 
 impl Xform {
     pub const IDENTITY: Xform = Xform {
-        m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
+        m: [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ],
     };
     pub fn scale(s: f64) -> Xform {
-        Xform { m: [[s, 0.0, 0.0, 0.0], [0.0, s, 0.0, 0.0], [0.0, 0.0, s, 0.0]] }
+        Xform {
+            m: [[s, 0.0, 0.0, 0.0], [0.0, s, 0.0, 0.0], [0.0, 0.0, s, 0.0]],
+        }
     }
     pub fn translate(t: V3) -> Xform {
-        Xform { m: [[1.0, 0.0, 0.0, t.x], [0.0, 1.0, 0.0, t.y], [0.0, 0.0, 1.0, t.z]] }
+        Xform {
+            m: [
+                [1.0, 0.0, 0.0, t.x],
+                [0.0, 1.0, 0.0, t.y],
+                [0.0, 0.0, 1.0, t.z],
+            ],
+        }
     }
     #[inline]
     pub fn point(&self, p: V3) -> V3 {
@@ -255,7 +271,8 @@ impl Xform {
     }
     pub fn det3(&self) -> f64 {
         let m = &self.m;
-        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+            - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
             + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
     }
     pub fn inverse(&self) -> Option<Xform> {
@@ -288,8 +305,8 @@ impl Xform {
     pub fn to_gltf(&self) -> [f64; 16] {
         let m = &self.m;
         [
-            m[0][0], m[1][0], m[2][0], 0.0, m[0][1], m[1][1], m[2][1], 0.0, m[0][2], m[1][2], m[2][2], 0.0, m[0][3],
-            m[1][3], m[2][3], 1.0,
+            m[0][0], m[1][0], m[2][0], 0.0, m[0][1], m[1][1], m[2][1], 0.0, m[0][2], m[1][2],
+            m[2][2], 0.0, m[0][3], m[1][3], m[2][3], 1.0,
         ]
     }
 }

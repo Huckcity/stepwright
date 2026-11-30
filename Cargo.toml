@@ -8,7 +8,7 @@ repository = "https://github.com/Huckcity/stepwright"
 readme = "README.md"
 keywords = ["step", "cad", "brep", "tessellation", "gltf"]
 categories = ["graphics", "science", "encoding"]
-rust-version = "1.80"
+rust-version = "1.82"
 
 [lib]
 name = "stepwright"
@@ -21,6 +21,9 @@ path = "src/main.rs"
 [dependencies]
 spade = "2.15"
 rayon = { version = "1.10", optional = true }
+
+[dev-dependencies]
+serde_json = "1"
 
 [features]
 default = ["parallel"]

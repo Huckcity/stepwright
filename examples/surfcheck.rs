@@ -17,10 +17,17 @@ fn main() {
                 let h = 1e-6 * (u1 - u0).max(v1 - v0);
                 let fu = (s.eval(u + h, v) - s.eval(u - h, v)) / (2.0 * h);
                 let fv = (s.eval(u, v + h) - s.eval(u, v - h)) / (2.0 * h);
-                let e = ((fu - su).norm() / (fu.norm() + 1e-12)).max((fv - sv).norm() / (fv.norm() + 1e-12)).max(p.dist(p2));
+                let e = ((fu - su).norm() / (fu.norm() + 1e-12))
+                    .max((fv - sv).norm() / (fv.norm() + 1e-12))
+                    .max(p.dist(p2));
                 worst = worst.max(e);
             }
         }
-        println!("face #{} {} worst rel derivative error {:.2e}", f.id, s.kind(), worst);
+        println!(
+            "face #{} {} worst rel derivative error {:.2e}",
+            f.id,
+            s.kind(),
+            worst
+        );
     }
 }

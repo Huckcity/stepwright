@@ -80,7 +80,9 @@ impl<'a> Decoder<'a> {
             if !has_type(self.f, e, "GEOMETRIC_REPRESENTATION_CONTEXT") {
                 continue;
             }
-            let Some(g) = rec_of(self.f, e, "GLOBAL_UNIT_ASSIGNED_CONTEXT") else { continue };
+            let Some(g) = rec_of(self.f, e, "GLOBAL_UNIT_ASSIGNED_CONTEXT") else {
+                continue;
+            };
             for u in g.args.first().and_then(|v| v.as_list()).unwrap_or(&[]) {
                 let Some(uid) = u.as_ref() else { continue };
                 if let Some(ue) = self.ent(uid) {
@@ -90,11 +92,20 @@ impl<'a> Decoder<'a> {
                 }
             }
         }
-        let Some((&uid, _)) = votes.iter().max_by_key(|(id, n)| (**n, std::cmp::Reverse(**id))) else { return 1.0 };
+        let Some((&uid, _)) = votes
+            .iter()
+            .max_by_key(|(id, n)| (**n, std::cmp::Reverse(**id)))
+        else {
+            return 1.0;
+        };
         let Some(ue) = self.ent(uid) else { return 1.0 };
         if let Some(cb) = rec_of(self.f, ue, "CONVERSION_BASED_UNIT") {
             if let Some(mwu) = cb.args.get(1).and_then(|v| v.as_ref()) {
-                if let Some(x) = self.args(mwu).and_then(|a| a.first()).and_then(|v| v.as_f64()) {
+                if let Some(x) = self
+                    .args(mwu)
+                    .and_then(|a| a.first())
+                    .and_then(|v| v.as_f64())
+                {
                     if x > 0.0 && x < 1.0 {
                         return x;
                     }
@@ -111,7 +122,9 @@ impl<'a> Decoder<'a> {
         let e = self.ent(id)?;
         let r = match e {
             Entity::Simple(r) => r,
-            Entity::Complex(rs) => rs.iter().find(|r| self.f.type_name(r.ty) == "CARTESIAN_POINT")?,
+            Entity::Complex(rs) => rs
+                .iter()
+                .find(|r| self.f.type_name(r.ty) == "CARTESIAN_POINT")?,
         };
         let name = self.f.type_name(r.ty);
         if name == "CARTESIAN_POINT" {
@@ -153,16 +166,28 @@ impl<'a> Decoder<'a> {
         let o = self.point(a.get(1)?.as_ref()?)?;
         match t {
             "AXIS2_PLACEMENT_3D" => {
-                let z = a.get(2).and_then(|v| v.as_ref()).and_then(|r| self.direction(r));
-                let x = a.get(3).and_then(|v| v.as_ref()).and_then(|r| self.direction(r));
+                let z = a
+                    .get(2)
+                    .and_then(|v| v.as_ref())
+                    .and_then(|r| self.direction(r));
+                let x = a
+                    .get(3)
+                    .and_then(|v| v.as_ref())
+                    .and_then(|r| self.direction(r));
                 Some(Frame::new(o, z, x))
             }
             "AXIS2_PLACEMENT_2D" => {
-                let x = a.get(2).and_then(|v| v.as_ref()).and_then(|r| self.direction(r));
+                let x = a
+                    .get(2)
+                    .and_then(|v| v.as_ref())
+                    .and_then(|r| self.direction(r));
                 Some(Frame::new(o, Some(V3::Z), x))
             }
             "AXIS1_PLACEMENT" => {
-                let z = a.get(2).and_then(|v| v.as_ref()).and_then(|r| self.direction(r));
+                let z = a
+                    .get(2)
+                    .and_then(|v| v.as_ref())
+                    .and_then(|r| self.direction(r));
                 Some(Frame::new(o, z, None))
             }
             _ => None,
@@ -175,8 +200,16 @@ impl<'a> Decoder<'a> {
             .or_else(|| rec_of(self.f, e, "CARTESIAN_TRANSFORMATION_OPERATOR"))?;
         // simple form: (name, description, axis1, axis2, local_origin, scale, axis3)
         let a = &r.args;
-        let get_dir = |k: usize| a.get(k).and_then(|v| v.as_ref()).and_then(|r| self.direction(r));
-        let o = a.get(4).and_then(|v| v.as_ref()).and_then(|r| self.point(r)).unwrap_or(V3::ZERO);
+        let get_dir = |k: usize| {
+            a.get(k)
+                .and_then(|v| v.as_ref())
+                .and_then(|r| self.direction(r))
+        };
+        let o = a
+            .get(4)
+            .and_then(|v| v.as_ref())
+            .and_then(|r| self.point(r))
+            .unwrap_or(V3::ZERO);
         let s = a.get(5).and_then(|v| v.as_f64()).unwrap_or(1.0);
         let z = get_dir(6);
         let x = get_dir(2);
@@ -223,19 +256,39 @@ impl<'a> Decoder<'a> {
             }
             "ELLIPSE" => {
                 let f = self.frame(rf(1)?)?;
-                Some(Curve::Ellipse { f, a: a.get(2)?.as_f64()?, b: a.get(3)?.as_f64()? })
+                Some(Curve::Ellipse {
+                    f,
+                    a: a.get(2)?.as_f64()?,
+                    b: a.get(3)?.as_f64()?,
+                })
             }
             "HYPERBOLA" => {
                 let f = self.frame(rf(1)?)?;
-                Some(Curve::Hyperbola { f, a: a.get(2)?.as_f64()?, b: a.get(3)?.as_f64()? })
+                Some(Curve::Hyperbola {
+                    f,
+                    a: a.get(2)?.as_f64()?,
+                    b: a.get(3)?.as_f64()?,
+                })
             }
             "PARABOLA" => {
                 let f = self.frame(rf(1)?)?;
-                Some(Curve::Parabola { f, focal: a.get(2)?.as_f64()? })
+                Some(Curve::Parabola {
+                    f,
+                    focal: a.get(2)?.as_f64()?,
+                })
             }
-            "B_SPLINE_CURVE_WITH_KNOTS" | "BEZIER_CURVE" | "UNIFORM_CURVE" | "QUASI_UNIFORM_CURVE" => self.bspline_curve(id),
+            "B_SPLINE_CURVE_WITH_KNOTS"
+            | "BEZIER_CURVE"
+            | "UNIFORM_CURVE"
+            | "QUASI_UNIFORM_CURVE" => self.bspline_curve(id),
             "POLYLINE" => {
-                let pts: Vec<V3> = a.get(1)?.as_list()?.iter().filter_map(|v| v.as_ref()).filter_map(|r| self.point(r)).collect();
+                let pts: Vec<V3> = a
+                    .get(1)?
+                    .as_list()?
+                    .iter()
+                    .filter_map(|v| v.as_ref())
+                    .filter_map(|r| self.point(r))
+                    .collect();
                 if pts.len() < 2 {
                     return None;
                 }
@@ -282,7 +335,11 @@ impl<'a> Decoder<'a> {
                 let basis = self.curve_uncached(rf(1)?, depth + 1)?;
                 let dist = a.get(2)?.as_f64()?;
                 let refdir = self.direction(rf(4)?)?;
-                Some(Curve::Offset3d { basis: Box::new(basis), dist, refdir })
+                Some(Curve::Offset3d {
+                    basis: Box::new(basis),
+                    dist,
+                    refdir,
+                })
             }
             other => {
                 self.note_unsupported(other);
@@ -343,7 +400,14 @@ impl<'a> Decoder<'a> {
     fn bspline_curve(&mut self, id: u64) -> Option<Curve> {
         let e = self.ent(id)?;
         // gather (degree, ctrl, mults, knots, weights, kind) from simple or complex form
-        let (deg, ctrl_v, mults, knots, weights, kind): (i64, &Value, Option<&Value>, Option<&Value>, Option<&Value>, &str);
+        let (deg, ctrl_v, mults, knots, weights, kind): (
+            i64,
+            &Value,
+            Option<&Value>,
+            Option<&Value>,
+            Option<&Value>,
+            &str,
+        );
         match e {
             Entity::Simple(r) => {
                 let a = &r.args;
@@ -383,7 +447,12 @@ impl<'a> Decoder<'a> {
                 weights = rec_of(self.f, e, "RATIONAL_B_SPLINE_CURVE").and_then(|r| r.args.first());
             }
         }
-        let ctrl: Vec<V3> = ctrl_v.as_list()?.iter().filter_map(|v| v.as_ref()).filter_map(|r| self.point(r)).collect();
+        let ctrl: Vec<V3> = ctrl_v
+            .as_list()?
+            .iter()
+            .filter_map(|v| v.as_ref())
+            .filter_map(|r| self.point(r))
+            .collect();
         let p = deg.max(1) as usize;
         let n = ctrl.len();
         let kv = match (mults, knots) {
@@ -394,7 +463,9 @@ impl<'a> Decoder<'a> {
             }
             _ => implied_knots(kind, n, p),
         };
-        let w: Option<Vec<f64>> = weights.and_then(|w| w.as_list()).map(|l| l.iter().filter_map(|v| v.as_f64()).collect());
+        let w: Option<Vec<f64>> = weights
+            .and_then(|w| w.as_list())
+            .map(|l| l.iter().filter_map(|v| v.as_f64()).collect());
         BCurve::new(p, ctrl, w, kv).map(|b| Curve::BSpline(Arc::new(b)))
     }
 
@@ -425,8 +496,13 @@ impl<'a> Decoder<'a> {
         let a = self.args(id)?;
         let rf = |k: usize| a.get(k).and_then(|v| v.as_ref());
         match t {
-            "PLANE" => Some(Surface::Plane { f: self.frame(rf(1)?)? }),
-            "CYLINDRICAL_SURFACE" => Some(Surface::Cylinder { f: self.frame(rf(1)?)?, r: a.get(2)?.as_f64()? }),
+            "PLANE" => Some(Surface::Plane {
+                f: self.frame(rf(1)?)?,
+            }),
+            "CYLINDRICAL_SURFACE" => Some(Surface::Cylinder {
+                f: self.frame(rf(1)?)?,
+                r: a.get(2)?.as_f64()?,
+            }),
             "CONICAL_SURFACE" => {
                 let f = self.frame(rf(1)?)?;
                 let r = a.get(2)?.as_f64()?;
@@ -435,19 +511,33 @@ impl<'a> Decoder<'a> {
                     // clearly degrees despite the declared unit
                     ang = a.get(3)?.as_f64()?.to_radians();
                 }
-                Some(Surface::Cone { f, r, tan_a: ang.tan() })
+                Some(Surface::Cone {
+                    f,
+                    r,
+                    tan_a: ang.tan(),
+                })
             }
-            "SPHERICAL_SURFACE" => Some(Surface::Sphere { f: self.frame(rf(1)?)?, r: a.get(2)?.as_f64()? }),
+            "SPHERICAL_SURFACE" => Some(Surface::Sphere {
+                f: self.frame(rf(1)?)?,
+                r: a.get(2)?.as_f64()?,
+            }),
             "TOROIDAL_SURFACE" | "DEGENERATE_TOROIDAL_SURFACE" => Some(Surface::Torus {
                 f: self.frame(rf(1)?)?,
                 major: a.get(2)?.as_f64()?,
                 minor: a.get(3)?.as_f64()?,
             }),
-            "B_SPLINE_SURFACE_WITH_KNOTS" | "BEZIER_SURFACE" | "UNIFORM_SURFACE" | "QUASI_UNIFORM_SURFACE" => self.bspline_surface(id),
+            "B_SPLINE_SURFACE_WITH_KNOTS"
+            | "BEZIER_SURFACE"
+            | "UNIFORM_SURFACE"
+            | "QUASI_UNIFORM_SURFACE" => self.bspline_surface(id),
             "SURFACE_OF_REVOLUTION" => {
                 let c = self.curve(rf(1)?)?;
                 let ax = self.frame(rf(2)?)?;
-                Some(Surface::Revolution { c, o: ax.o, axis: ax.z })
+                Some(Surface::Revolution {
+                    c,
+                    o: ax.o,
+                    axis: ax.z,
+                })
             }
             "SURFACE_OF_LINEAR_EXTRUSION" => {
                 let c = self.curve(rf(1)?)?;
@@ -456,7 +546,10 @@ impl<'a> Decoder<'a> {
             }
             "OFFSET_SURFACE" => {
                 let b = self.surface(rf(1)?)?;
-                Some(Surface::Offset { basis: b, d: a.get(2)?.as_f64()? })
+                Some(Surface::Offset {
+                    basis: b,
+                    d: a.get(2)?.as_f64()?,
+                })
             }
             "RECTANGULAR_TRIMMED_SURFACE" | "CURVE_BOUNDED_SURFACE" => {
                 let b = self.surface(rf(1)?)?;
@@ -516,32 +609,45 @@ impl<'a> Decoder<'a> {
                         "UNIFORM_SURFACE"
                     };
                 }
-                weights = rec_of(self.f, e, "RATIONAL_B_SPLINE_SURFACE").and_then(|r| r.args.first());
+                weights =
+                    rec_of(self.f, e, "RATIONAL_B_SPLINE_SURFACE").and_then(|r| r.args.first());
             }
         }
         let mut ctrl: Vec<Vec<V3>> = Vec::new();
         for row in ctrl_v.as_list()? {
-            let r: Vec<V3> = row.as_list()?.iter().filter_map(|v| v.as_ref()).filter_map(|r| self.point(r)).collect();
+            let r: Vec<V3> = row
+                .as_list()?
+                .iter()
+                .filter_map(|v| v.as_ref())
+                .filter_map(|r| self.point(r))
+                .collect();
             ctrl.push(r);
         }
         let (pu, pv) = (du.max(1) as usize, dv.max(1) as usize);
         let nu = ctrl.len();
         let nv = ctrl.first().map(|r| r.len()).unwrap_or(0);
-        let parse_k = |m: Option<&Value>, k: Option<&Value>, n: usize, p: usize| -> Option<Vec<f64>> {
-            match (m, k) {
-                (Some(m), Some(k)) => {
-                    let m: Vec<i64> = m.as_list()?.iter().filter_map(|v| v.as_i64()).collect();
-                    let k: Vec<f64> = k.as_list()?.iter().filter_map(|v| v.as_f64()).collect();
-                    Some(expand_knots(&m, &k))
+        let parse_k =
+            |m: Option<&Value>, k: Option<&Value>, n: usize, p: usize| -> Option<Vec<f64>> {
+                match (m, k) {
+                    (Some(m), Some(k)) => {
+                        let m: Vec<i64> = m.as_list()?.iter().filter_map(|v| v.as_i64()).collect();
+                        let k: Vec<f64> = k.as_list()?.iter().filter_map(|v| v.as_f64()).collect();
+                        Some(expand_knots(&m, &k))
+                    }
+                    _ => Some(implied_knots(kind, n, p)),
                 }
-                _ => Some(implied_knots(kind, n, p)),
-            }
-        };
+            };
         let ku = parse_k(um, uk, nu, pu)?;
         let kv = parse_k(vm, vk, nv, pv)?;
-        let w: Option<Vec<Vec<f64>>> = weights
-            .and_then(|w| w.as_list())
-            .map(|rows| rows.iter().map(|r| r.as_list().map(|l| l.iter().filter_map(|v| v.as_f64()).collect()).unwrap_or_default()).collect());
+        let w: Option<Vec<Vec<f64>>> = weights.and_then(|w| w.as_list()).map(|rows| {
+            rows.iter()
+                .map(|r| {
+                    r.as_list()
+                        .map(|l| l.iter().filter_map(|v| v.as_f64()).collect())
+                        .unwrap_or_default()
+                })
+                .collect()
+        });
         BSurf::new(pu, pv, ctrl, w, ku, kv).map(|mut b| {
             crate::geom::init_bspline_periods(&mut b);
             Surface::BSpline(Arc::new(b))
@@ -566,20 +672,38 @@ impl<'a> Decoder<'a> {
         let same = a.get(4).and_then(|v| v.as_bool()).unwrap_or(true);
         let curve = self.curve(cid).map(Arc::new);
         if curve.is_none() {
-            self.warnings.push(format!("edge #{id}: unsupported curve {}", self.tname(cid)));
+            self.warnings
+                .push(format!("edge #{id}: unsupported curve {}", self.tname(cid)));
         }
-        model.edges.insert(id, Edge { curve, start, end, same_sense: same });
+        model.edges.insert(
+            id,
+            Edge {
+                curve,
+                start,
+                end,
+                same_sense: same,
+            },
+        );
         Some(())
     }
 
-    fn face(&mut self, id: u64, model: &mut Model, face_index: &mut HashMap<u64, usize>) -> Option<usize> {
+    fn face(
+        &mut self,
+        id: u64,
+        model: &mut Model,
+        face_index: &mut HashMap<u64, usize>,
+    ) -> Option<usize> {
         if let Some(&i) = face_index.get(&id) {
             return Some(i);
         }
         let t = self.tname(id);
         let a = self.args(id)?;
         let (bounds_v, geom, same) = match t {
-            "ADVANCED_FACE" | "FACE_SURFACE" => (a.get(1)?, a.get(2).and_then(|v| v.as_ref()), a.get(3).and_then(|v| v.as_bool()).unwrap_or(true)),
+            "ADVANCED_FACE" | "FACE_SURFACE" => (
+                a.get(1)?,
+                a.get(2).and_then(|v| v.as_ref()),
+                a.get(3).and_then(|v| v.as_bool()).unwrap_or(true),
+            ),
             "FACE" => (a.get(1)?, None, true),
             _ => {
                 self.note_unsupported(t);
@@ -604,7 +728,10 @@ impl<'a> Decoder<'a> {
                         let oid = oe.as_ref()?;
                         let oa = self.args(oid)?;
                         let (eid, ori) = if self.tname(oid) == "ORIENTED_EDGE" {
-                            (oa.get(3)?.as_ref()?, oa.get(4).and_then(|v| v.as_bool()).unwrap_or(true))
+                            (
+                                oa.get(3)?.as_ref()?,
+                                oa.get(4).and_then(|v| v.as_bool()).unwrap_or(true),
+                            )
                         } else {
                             (oid, true)
                         };
@@ -616,7 +743,13 @@ impl<'a> Decoder<'a> {
                 }
                 "VERTEX_LOOP" => Bound::Vertex(self.point(la.get(1)?.as_ref()?)?),
                 "POLY_LOOP" => {
-                    let pts: Vec<V3> = la.get(1)?.as_list()?.iter().filter_map(|v| v.as_ref()).filter_map(|r| self.point(r)).collect();
+                    let pts: Vec<V3> = la
+                        .get(1)?
+                        .as_list()?
+                        .iter()
+                        .filter_map(|v| v.as_ref())
+                        .filter_map(|r| self.point(r))
+                        .collect();
                     Bound::Poly(pts)
                 }
                 other => {
@@ -624,7 +757,11 @@ impl<'a> Decoder<'a> {
                     continue;
                 }
             };
-            loops.push(Loop { outer, orientation, bound });
+            loops.push(Loop {
+                outer,
+                orientation,
+                bound,
+            });
         }
         let surface = match surface {
             Some(s) => Some(s),
@@ -635,18 +772,34 @@ impl<'a> Decoder<'a> {
                     _ => None,
                 });
                 if poly_plane.is_none() {
-                    self.warnings.push(format!("face #{id}: unsupported surface {}", geom.map(|g| self.tname(g)).unwrap_or("none")));
+                    self.warnings.push(format!(
+                        "face #{id}: unsupported surface {}",
+                        geom.map(|g| self.tname(g)).unwrap_or("none")
+                    ));
                 }
                 poly_plane.map(|f| Arc::new(Surface::Plane { f }))
             }
         };
         let i = model.faces.len();
-        model.faces.push(Face { id, surface, same_sense: same, loops, color: None });
+        model.faces.push(Face {
+            id,
+            surface,
+            same_sense: same,
+            loops,
+            color: None,
+        });
         face_index.insert(id, i);
         Some(i)
     }
 
-    fn shell_faces(&mut self, id: u64, model: &mut Model, fi: &mut HashMap<u64, usize>, flip: bool, out: &mut Vec<(usize, bool)>) -> Option<()> {
+    fn shell_faces(
+        &mut self,
+        id: u64,
+        model: &mut Model,
+        fi: &mut HashMap<u64, usize>,
+        flip: bool,
+        out: &mut Vec<(usize, bool)>,
+    ) -> Option<()> {
         let t = self.tname(id);
         let a = self.args(id)?;
         match t {
@@ -675,13 +828,24 @@ impl<'a> Decoder<'a> {
     }
 
     /// Decode a B-rep item (solid / surface model) into bodies; returns body indices.
-    fn body_item(&mut self, id: u64, model: &mut Model, fi: &mut HashMap<u64, usize>, cache: &mut HashMap<u64, Vec<usize>>) -> Vec<usize> {
+    fn body_item(
+        &mut self,
+        id: u64,
+        model: &mut Model,
+        fi: &mut HashMap<u64, usize>,
+        cache: &mut HashMap<u64, Vec<usize>>,
+    ) -> Vec<usize> {
         if let Some(v) = cache.get(&id) {
             return v.clone();
         }
         let t = self.tname(id);
         let mut out = vec![];
-        let name = self.args(id).and_then(|a| a.first()).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let name = self
+            .args(id)
+            .and_then(|a| a.first())
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         match t {
             "MANIFOLD_SOLID_BREP" | "FACETED_BREP" | "BREP_WITH_VOIDS" => {
                 let a = self.args(id).unwrap_or(&[]);
@@ -700,16 +864,32 @@ impl<'a> Decoder<'a> {
                     }
                 }
                 out.push(model.bodies.len());
-                model.bodies.push(Body { id, name, kind: BodyKind::Solid, faces, color: None });
+                model.bodies.push(Body {
+                    id,
+                    name,
+                    kind: BodyKind::Solid,
+                    faces,
+                    color: None,
+                });
             }
             "SHELL_BASED_SURFACE_MODEL" => {
-                if let Some(l) = self.args(id).and_then(|a| a.get(1)).and_then(|v| v.as_list()) {
+                if let Some(l) = self
+                    .args(id)
+                    .and_then(|a| a.get(1))
+                    .and_then(|v| v.as_list())
+                {
                     for s in l {
                         if let Some(r) = s.as_ref() {
                             let mut faces = vec![];
                             self.shell_faces(r, model, fi, false, &mut faces);
                             out.push(model.bodies.len());
-                            model.bodies.push(Body { id: r, name: name.clone(), kind: BodyKind::Shell, faces, color: None });
+                            model.bodies.push(Body {
+                                id: r,
+                                name: name.clone(),
+                                kind: BodyKind::Shell,
+                                faces,
+                                color: None,
+                            });
                         }
                     }
                 }
@@ -718,12 +898,24 @@ impl<'a> Decoder<'a> {
                 let mut faces = vec![];
                 self.shell_faces(id, model, fi, false, &mut faces);
                 out.push(model.bodies.len());
-                model.bodies.push(Body { id, name, kind: BodyKind::Shell, faces, color: None });
+                model.bodies.push(Body {
+                    id,
+                    name,
+                    kind: BodyKind::Shell,
+                    faces,
+                    color: None,
+                });
             }
             "ADVANCED_FACE" | "FACE_SURFACE" => {
                 if let Some(i) = self.face(id, model, fi) {
                     out.push(model.bodies.len());
-                    model.bodies.push(Body { id, name, kind: BodyKind::Shell, faces: vec![(i, true)], color: None });
+                    model.bodies.push(Body {
+                        id,
+                        name,
+                        kind: BodyKind::Shell,
+                        faces: vec![(i, true)],
+                        color: None,
+                    });
                 }
             }
             _ => {}
@@ -808,7 +1000,12 @@ impl<'a> Decoder<'a> {
             let base = ma.get(1)?.as_ref()?;
             let bf = self.length_unit_mm(base, depth + 1).unwrap_or(1.0);
             // A few writers put 1.0 with an inch name; trust the name if the value is 1 and the base is mm
-            let name = cb.args.first().and_then(|v| v.as_str()).unwrap_or("").to_ascii_uppercase();
+            let name = cb
+                .args
+                .first()
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_ascii_uppercase();
             if (val - 1.0).abs() < 1e-12 && (bf - 1.0).abs() < 1e-12 {
                 match name.as_str() {
                     "INCH" => return Some(25.4),
@@ -869,7 +1066,11 @@ impl<'a> Decoder<'a> {
                 match v {
                     Value::Ref(rid) => {
                         if self.tname(*rid) == "SURFACE_STYLE_TRANSPARENT" {
-                            if let Some(tv) = self.args(*rid).and_then(|a| a.first()).and_then(|v| v.as_f64()) {
+                            if let Some(tv) = self
+                                .args(*rid)
+                                .and_then(|a| a.first())
+                                .and_then(|v| v.as_f64())
+                            {
                                 transparency = Some(tv as f32);
                             }
                             continue;
@@ -920,7 +1121,11 @@ fn plane_from_points(p: &[V3]) -> Option<Frame> {
     for i in 0..p.len() {
         let a = p[i];
         let b = p[(i + 1) % p.len()];
-        n += v3((a.y - b.y) * (a.z + b.z), (a.z - b.z) * (a.x + b.x), (a.x - b.x) * (a.y + b.y));
+        n += v3(
+            (a.y - b.y) * (a.z + b.z),
+            (a.z - b.z) * (a.x + b.x),
+            (a.x - b.x) * (a.y + b.y),
+        );
         c += a;
     }
     if n.norm2() < 1e-300 {
@@ -930,7 +1135,12 @@ fn plane_from_points(p: &[V3]) -> Option<Frame> {
     Some(Frame::new(c, Some(n), Some(p[1] - p[0])))
 }
 
-const BODY_TYPES: &[&str] = &["MANIFOLD_SOLID_BREP", "BREP_WITH_VOIDS", "FACETED_BREP", "SHELL_BASED_SURFACE_MODEL"];
+const BODY_TYPES: &[&str] = &[
+    "MANIFOLD_SOLID_BREP",
+    "BREP_WITH_VOIDS",
+    "FACETED_BREP",
+    "SHELL_BASED_SURFACE_MODEL",
+];
 
 struct Uf(Vec<usize>);
 impl Uf {
@@ -967,13 +1177,22 @@ pub fn decode(f: &StepFile) -> Model {
     let mut body_cache: HashMap<u64, Vec<usize>> = HashMap::new();
 
     // ---- representations
-    let is_shape_rep = |name: &str| name.contains("SHAPE_REPRESENTATION") && !name.contains("TESSELLATED") && name != "SHAPE_REPRESENTATION_RELATIONSHIP";
+    let is_shape_rep = |name: &str| {
+        name.contains("SHAPE_REPRESENTATION")
+            && !name.contains("TESSELLATED")
+            && name != "SHAPE_REPRESENTATION_RELATIONSHIP"
+    };
     let mut reps: Vec<u64> = vec![];
     let mut rep_idx: HashMap<u64, usize> = HashMap::new();
     for (id, e) in f.iter() {
         let main = match e {
             Entity::Simple(r) => f.type_name(r.ty).to_string(),
-            Entity::Complex(rs) => rs.iter().map(|r| f.type_name(r.ty)).find(|n| is_shape_rep(n)).unwrap_or("").to_string(),
+            Entity::Complex(rs) => rs
+                .iter()
+                .map(|r| f.type_name(r.ty))
+                .find(|n| is_shape_rep(n))
+                .unwrap_or("")
+                .to_string(),
         };
         if is_shape_rep(&main) {
             rep_idx.insert(id, reps.len());
@@ -983,10 +1202,19 @@ pub fn decode(f: &StepFile) -> Model {
     let rep_args = |id: u64| -> Option<&[Value]> {
         match f.get(id)? {
             Entity::Simple(r) => Some(&r.args),
-            Entity::Complex(rs) => rs.iter().find(|r| f.type_name(r.ty) == "REPRESENTATION").map(|r| r.args.as_slice()),
+            Entity::Complex(rs) => rs
+                .iter()
+                .find(|r| f.type_name(r.ty) == "REPRESENTATION")
+                .map(|r| r.args.as_slice()),
         }
     };
-    let rep_items = |id: u64| -> Vec<u64> { rep_args(id).and_then(|a| a.get(1)).and_then(|v| v.as_list()).map(|l| l.iter().filter_map(|v| v.as_ref()).collect()).unwrap_or_default() };
+    let rep_items = |id: u64| -> Vec<u64> {
+        rep_args(id)
+            .and_then(|a| a.get(1))
+            .and_then(|v| v.as_list())
+            .map(|l| l.iter().filter_map(|v| v.as_ref()).collect())
+            .unwrap_or_default()
+    };
     let mut rep_unit: Vec<f64> = vec![1.0; reps.len()];
     for (i, &r) in reps.iter().enumerate() {
         if let Some(ctx) = rep_args(r).and_then(|a| a.get(2)).and_then(|v| v.as_ref()) {
@@ -1040,7 +1268,9 @@ pub fn decode(f: &StepFile) -> Model {
     let mut rrwt: Vec<(u64, u64, u64, u64)> = vec![]; // (relationship id, rep1, rep2, idt)
     for (id, e) in f.iter() {
         let rr = rec_of(f, e, "REPRESENTATION_RELATIONSHIP").or_else(|| match e {
-            Entity::Simple(r) if f.type_name(r.ty) == "SHAPE_REPRESENTATION_RELATIONSHIP" => Some(r),
+            Entity::Simple(r) if f.type_name(r.ty) == "SHAPE_REPRESENTATION_RELATIONSHIP" => {
+                Some(r)
+            }
             _ => None,
         });
         let rr = match rr {
@@ -1077,15 +1307,27 @@ pub fn decode(f: &StepFile) -> Model {
         }
     }
     for &(rel, r1, r2, idt) in &rrwt {
-        let (Some(&i1), Some(&i2)) = (rep_idx.get(&r1), rep_idx.get(&r2)) else { continue };
+        let (Some(&i1), Some(&i2)) = (rep_idx.get(&r1), rep_idx.get(&r2)) else {
+            continue;
+        };
         // which rep is the child? Use the NAUO's related product definition when present.
         let mut child_is_1 = true;
         let mut name = String::new();
         if let Some(&nauo) = rel_nauo.get(&rel) {
             if let Some(Entity::Simple(nr)) = f.get(nauo) {
-                name = nr.args.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                name = nr
+                    .args
+                    .get(1)
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 if name.is_empty() {
-                    name = nr.args.first().and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    name = nr
+                        .args
+                        .first()
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
                 }
                 let parent_pd = nr.args.get(3).and_then(|v| v.as_ref());
                 let child_pd = nr.args.get(4).and_then(|v| v.as_ref());
@@ -1093,7 +1335,9 @@ pub fn decode(f: &StepFile) -> Model {
                 let g1 = g(&mut uf, r1);
                 let g2 = g(&mut uf, r2);
                 let in_pd = |uf: &mut Uf, pd: Option<u64>, grp: Option<usize>| -> bool {
-                    pd.and_then(|pd| pd_rep.get(&pd)).map(|rs| rs.iter().any(|&r| g(uf, r) == grp && grp.is_some())).unwrap_or(false)
+                    pd.and_then(|pd| pd_rep.get(&pd))
+                        .map(|rs| rs.iter().any(|&r| g(uf, r) == grp && grp.is_some()))
+                        .unwrap_or(false)
                 };
                 if in_pd(&mut uf, child_pd, g2) || in_pd(&mut uf, parent_pd, g1) {
                     child_is_1 = false;
@@ -1116,20 +1360,31 @@ pub fn decode(f: &StepFile) -> Model {
             let fp = d.frame(ip).unwrap_or_default();
             let s = rep_unit[child] / rep_unit[parent];
             let inv_c = fc.as_xform().inverse().unwrap_or_default();
-            fp.as_xform().then_after(&Xform::scale(s)).then_after(&inv_c)
+            fp.as_xform()
+                .then_after(&Xform::scale(s))
+                .then_after(&inv_c)
         } else if let Some(x) = d.cto(idt) {
             x
         } else {
             Xform::IDENTITY
         };
-        links.push(Link { parent, child, xf, name });
+        links.push(Link {
+            parent,
+            child,
+            xf,
+            name,
+        });
     }
     // MAPPED_ITEMs inside reps
     let mut rep_bodies: Vec<Vec<u64>> = vec![vec![]; reps.len()];
     for (ri, &r) in reps.iter().enumerate() {
         for it in rep_items(r) {
             let t = d.tname(it);
-            if BODY_TYPES.contains(&t) || t == "ADVANCED_FACE" || t == "CLOSED_SHELL" || t == "OPEN_SHELL" {
+            if BODY_TYPES.contains(&t)
+                || t == "ADVANCED_FACE"
+                || t == "CLOSED_SHELL"
+                || t == "OPEN_SHELL"
+            {
                 rep_bodies[ri].push(it);
             } else if t == "MAPPED_ITEM" {
                 let ma = match d.args(it) {
@@ -1147,7 +1402,9 @@ pub fn decode(f: &StepFile) -> Model {
                             let xf = match target.map(|t| d.tname(t)) {
                                 Some("AXIS2_PLACEMENT_3D") => {
                                     let ft = d.frame(target.unwrap()).unwrap_or_default();
-                                    ft.as_xform().then_after(&Xform::scale(rep_unit[ci] / rep_unit[ri])).then_after(&fo.as_xform().inverse().unwrap_or_default())
+                                    ft.as_xform()
+                                        .then_after(&Xform::scale(rep_unit[ci] / rep_unit[ri]))
+                                        .then_after(&fo.as_xform().inverse().unwrap_or_default())
                                 }
                                 Some(_) => {
                                     let x = d.cto(target.unwrap()).unwrap_or_default();
@@ -1155,8 +1412,17 @@ pub fn decode(f: &StepFile) -> Model {
                                 }
                                 None => Xform::IDENTITY,
                             };
-                            let name = ma.first().and_then(|v| v.as_str()).unwrap_or("").to_string();
-                            links.push(Link { parent: ri, child: ci, xf, name });
+                            let name = ma
+                                .first()
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            links.push(Link {
+                                parent: ri,
+                                child: ci,
+                                xf,
+                                name,
+                            });
                         }
                     }
                 }
@@ -1188,7 +1454,9 @@ pub fn decode(f: &StepFile) -> Model {
         // express link in group units: parent rep unit vs group unit
         let up = rep_unit[g_reps[gp][0]] / rep_unit[l.parent];
         let uc = rep_unit[l.child] / rep_unit[g_reps[gc][0]];
-        let xf = Xform::scale(1.0 / up).then_after(&l.xf).then_after(&Xform::scale(uc));
+        let xf = Xform::scale(1.0 / up)
+            .then_after(&l.xf)
+            .then_after(&Xform::scale(uc));
         g_children[gp].push((gc, xf, l.name.clone()));
         has_parent[gc] = true;
     }
@@ -1213,19 +1481,40 @@ pub fn decode(f: &StepFile) -> Model {
             continue;
         }
         decoded_any |= !bodies.is_empty();
-        let name = g_reps[g].iter().find_map(|&ri| rep_name.get(&reps[ri]).cloned()).unwrap_or_default();
+        let name = g_reps[g]
+            .iter()
+            .find_map(|&ri| rep_name.get(&reps[ri]).cloned())
+            .unwrap_or_default();
         let idx = model.nodes.len();
-        model.nodes.push(Node { name, xform: Xform::IDENTITY, bodies, children: vec![], color: None });
+        model.nodes.push(Node {
+            name,
+            xform: Xform::IDENTITY,
+            bodies,
+            children: vec![],
+            color: None,
+        });
         node_of_group[g] = Some(idx);
     }
     // instance nodes for links: parent node -> (instance node with xform) -> child group node
     for g in 0..ng {
         let Some(pn) = node_of_group[g] else { continue };
         for (gc, xf, name) in g_children[g].clone() {
-            let Some(cn) = node_of_group[gc] else { continue };
+            let Some(cn) = node_of_group[gc] else {
+                continue;
+            };
             let inst = model.nodes.len();
-            let nm = if name.is_empty() { model.nodes[cn].name.clone() } else { name };
-            model.nodes.push(Node { name: nm, xform: xf, bodies: vec![], children: vec![cn], color: None });
+            let nm = if name.is_empty() {
+                model.nodes[cn].name.clone()
+            } else {
+                name
+            };
+            model.nodes.push(Node {
+                name: nm,
+                xform: xf,
+                bodies: vec![],
+                children: vec![cn],
+                color: None,
+            });
             model.nodes[pn].children.push(inst);
         }
     }
@@ -1235,7 +1524,10 @@ pub fn decode(f: &StepFile) -> Model {
     for (_, e) in f.iter() {
         if let Entity::Simple(r) = e {
             let t = f.type_name(r.ty);
-            if t == "NEXT_ASSEMBLY_USAGE_OCCURRENCE" || t == "ASSEMBLY_COMPONENT_USAGE" || t == "PRODUCT_DEFINITION_USAGE" {
+            if t == "NEXT_ASSEMBLY_USAGE_OCCURRENCE"
+                || t == "ASSEMBLY_COMPONENT_USAGE"
+                || t == "PRODUCT_DEFINITION_USAGE"
+            {
                 if let Some(c) = r.args.get(4).and_then(|v| v.as_ref()) {
                     child_pds.insert(c);
                 }
@@ -1259,7 +1551,11 @@ pub fn decode(f: &StepFile) -> Model {
     root_groups.sort();
     let product_rooted = !root_groups.is_empty();
     for g in 0..ng {
-        let is_root = if product_rooted { root_groups.contains(&g) } else { !has_parent[g] };
+        let is_root = if product_rooted {
+            root_groups.contains(&g)
+        } else {
+            !has_parent[g]
+        };
         if !is_root {
             continue;
         }
@@ -1269,7 +1565,13 @@ pub fn decode(f: &StepFile) -> Model {
             if (u - 1.0).abs() > 1e-15 {
                 let w = model.nodes.len();
                 let nm = model.nodes[n].name.clone();
-                model.nodes.push(Node { name: nm, xform: Xform::scale(u), bodies: vec![], children: vec![n], color: None });
+                model.nodes.push(Node {
+                    name: nm,
+                    xform: Xform::scale(u),
+                    bodies: vec![],
+                    children: vec![n],
+                    color: None,
+                });
                 model.roots.push(w);
             } else {
                 model.roots.push(n);
@@ -1289,7 +1591,13 @@ pub fn decode(f: &StepFile) -> Model {
         }
         if !orphan_bodies.is_empty() {
             let idx = model.nodes.len();
-            model.nodes.push(Node { name: String::new(), xform: Xform::IDENTITY, bodies: orphan_bodies, children: vec![], color: None });
+            model.nodes.push(Node {
+                name: String::new(),
+                xform: Xform::IDENTITY,
+                bodies: orphan_bodies,
+                children: vec![],
+                color: None,
+            });
             model.roots.push(idx);
         }
     }
@@ -1352,12 +1660,22 @@ pub fn decode(f: &StepFile) -> Model {
 
 fn product_name(f: &StepFile, pd: u64) -> Option<String> {
     // PRODUCT_DEFINITION(id, description, formation, frame_of_reference)
-    let Entity::Simple(r) = f.get(pd)? else { return None };
+    let Entity::Simple(r) = f.get(pd)? else {
+        return None;
+    };
     let form = r.args.get(2)?.as_ref()?;
-    let Entity::Simple(fr) = f.get(form)? else { return None };
+    let Entity::Simple(fr) = f.get(form)? else {
+        return None;
+    };
     let prod = fr.args.get(2)?.as_ref()?;
-    let Entity::Simple(pr) = f.get(prod)? else { return None };
+    let Entity::Simple(pr) = f.get(prod)? else {
+        return None;
+    };
     let name = pr.args.get(1).and_then(|v| v.as_str()).unwrap_or("");
     let id = pr.args.first().and_then(|v| v.as_str()).unwrap_or("");
-    Some(if name.is_empty() { id.to_string() } else { name.to_string() })
+    Some(if name.is_empty() {
+        id.to_string()
+    } else {
+        name.to_string()
+    })
 }

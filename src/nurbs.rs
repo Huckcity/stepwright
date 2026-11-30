@@ -33,7 +33,14 @@ pub fn find_span(n: usize, p: usize, u: f64, knots: &[f64]) -> usize {
 }
 
 /// Basis function values and derivatives up to order `nd` (A2.3). Output ders[k][j], k<=nd, j<=p.
-pub fn ders_basis(span: usize, u: f64, p: usize, nd: usize, knots: &[f64], ders: &mut [[f64; 16]; 3]) {
+pub fn ders_basis(
+    span: usize,
+    u: f64,
+    p: usize,
+    nd: usize,
+    knots: &[f64],
+    ders: &mut [[f64; 16]; 3],
+) {
     let mut ndu = [[0.0f64; 16]; 16];
     let mut left = [0.0f64; 16];
     let mut right = [0.0f64; 16];
@@ -44,7 +51,11 @@ pub fn ders_basis(span: usize, u: f64, p: usize, nd: usize, knots: &[f64], ders:
         let mut saved = 0.0;
         for r in 0..j {
             ndu[j][r] = right[r + 1] + left[j - r];
-            let temp = if ndu[j][r] != 0.0 { ndu[r][j - 1] / ndu[j][r] } else { 0.0 };
+            let temp = if ndu[j][r] != 0.0 {
+                ndu[r][j - 1] / ndu[j][r]
+            } else {
+                0.0
+            };
             ndu[r][j] = saved + right[r + 1] * temp;
             saved = left[j - r] * temp;
         }
@@ -69,18 +80,34 @@ pub fn ders_basis(span: usize, u: f64, p: usize, nd: usize, knots: &[f64], ders:
             let pk = p - k;
             if r >= k {
                 let rk = rk as usize;
-                a[s2][0] = if ndu[pk + 1][rk] != 0.0 { a[s1][0] / ndu[pk + 1][rk] } else { 0.0 };
+                a[s2][0] = if ndu[pk + 1][rk] != 0.0 {
+                    a[s1][0] / ndu[pk + 1][rk]
+                } else {
+                    0.0
+                };
                 d = a[s2][0] * ndu[rk][pk];
             }
             let j1 = if rk >= -1 { 1 } else { (-rk) as usize };
-            let j2 = if (r as isize - 1) <= pk as isize { k - 1 } else { p - r };
+            let j2 = if (r as isize - 1) <= pk as isize {
+                k - 1
+            } else {
+                p - r
+            };
             for j in j1..=j2 {
                 let idx = (rk + j as isize) as usize;
-                a[s2][j] = if ndu[pk + 1][idx] != 0.0 { (a[s1][j] - a[s1][j - 1]) / ndu[pk + 1][idx] } else { 0.0 };
+                a[s2][j] = if ndu[pk + 1][idx] != 0.0 {
+                    (a[s1][j] - a[s1][j - 1]) / ndu[pk + 1][idx]
+                } else {
+                    0.0
+                };
                 d += a[s2][j] * ndu[idx][pk];
             }
             if r <= pk {
-                a[s2][k] = if ndu[pk + 1][r] != 0.0 { -a[s1][k - 1] / ndu[pk + 1][r] } else { 0.0 };
+                a[s2][k] = if ndu[pk + 1][r] != 0.0 {
+                    -a[s1][k - 1] / ndu[pk + 1][r]
+                } else {
+                    0.0
+                };
                 d += a[s2][k] * ndu[r][pk];
             }
             ders[k][r] = d;
@@ -141,21 +168,39 @@ pub struct BCurve {
 }
 
 impl BCurve {
-    pub fn new(p: usize, ctrl: Vec<V3>, weights: Option<Vec<f64>>, knots: Vec<f64>) -> Option<BCurve> {
+    pub fn new(
+        p: usize,
+        ctrl: Vec<V3>,
+        weights: Option<Vec<f64>>,
+        knots: Vec<f64>,
+    ) -> Option<BCurve> {
         if ctrl.len() < 2 || p == 0 || p > 15 {
             return None;
         }
         let knots = fix_knots(knots, ctrl.len(), p)?;
-        let rational = weights.as_ref().map(|w| w.iter().any(|x| (x - 1.0).abs() > 1e-12)).unwrap_or(false);
+        let rational = weights
+            .as_ref()
+            .map(|w| w.iter().any(|x| (x - 1.0).abs() > 1e-12))
+            .unwrap_or(false);
         let cw = ctrl
             .iter()
             .enumerate()
             .map(|(i, c)| {
-                let w = weights.as_ref().and_then(|w| w.get(i)).copied().unwrap_or(1.0);
+                let w = weights
+                    .as_ref()
+                    .and_then(|w| w.get(i))
+                    .copied()
+                    .unwrap_or(1.0);
                 [c.x * w, c.y * w, c.z * w, w]
             })
             .collect();
-        let mut c = BCurve { p, knots, cw, rational, period: None };
+        let mut c = BCurve {
+            p,
+            knots,
+            cw,
+            rational,
+            period: None,
+        };
         let (a, e) = c.range();
         if e > a {
             let bb = c.ctrl_points().fold(crate::math::Aabb::EMPTY, |mut bb, q| {
@@ -206,7 +251,11 @@ impl BCurve {
         let w = a[0][3];
         let p0 = v3(a[0][0], a[0][1], a[0][2]) / w;
         if !self.rational {
-            return (p0, v3(a[1][0], a[1][1], a[1][2]), v3(a[2][0], a[2][1], a[2][2]));
+            return (
+                p0,
+                v3(a[1][0], a[1][1], a[1][2]),
+                v3(a[2][0], a[2][1], a[2][2]),
+            );
         }
         let w1 = a[1][3];
         let w2 = a[2][3];
@@ -289,7 +338,12 @@ impl BSurf {
         let mut cw = Vec::with_capacity(nu * nv);
         for i in 0..nu {
             for j in 0..nv {
-                let w = weights.as_ref().and_then(|w| w.get(i)).and_then(|r| r.get(j)).copied().unwrap_or(1.0);
+                let w = weights
+                    .as_ref()
+                    .and_then(|w| w.get(i))
+                    .and_then(|r| r.get(j))
+                    .copied()
+                    .unwrap_or(1.0);
                 if (w - 1.0).abs() > 1e-12 {
                     rational = true;
                 }
@@ -297,7 +351,18 @@ impl BSurf {
                 cw.push([c.x * w, c.y * w, c.z * w, w]);
             }
         }
-        Some(BSurf { pu, pv, ku, kv, nu, nv, cw, rational, per_u: None, per_v: None })
+        Some(BSurf {
+            pu,
+            pv,
+            ku,
+            kv,
+            nu,
+            nv,
+            cw,
+            rational,
+            per_u: None,
+            per_v: None,
+        })
     }
     pub fn range_u(&self) -> (f64, f64) {
         (self.ku[self.pu], self.ku[self.nu])
@@ -435,7 +500,13 @@ mod tests {
     fn derivative_matches_finite_difference() {
         let c = BCurve::new(
             3,
-            vec![v3(0., 0., 0.), v3(1., 2., 0.), v3(3., 3., 1.), v3(4., 0., 2.), v3(6., 1., 0.)],
+            vec![
+                v3(0., 0., 0.),
+                v3(1., 2., 0.),
+                v3(3., 3., 1.),
+                v3(4., 0., 2.),
+                v3(6., 1., 0.),
+            ],
             Some(vec![1.0, 0.5, 2.0, 1.0, 1.0]),
             vec![0., 0., 0., 0., 0.4, 1., 1., 1., 1.],
         )

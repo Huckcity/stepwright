@@ -13,6 +13,12 @@
 //! stepwright::export::write_glb(&scene.export(), Default::default(), &mut glb).unwrap();
 //! ```
 
+#![allow(
+    clippy::needless_range_loop,
+    clippy::type_complexity,
+    clippy::too_many_arguments
+)]
+
 pub mod export;
 pub mod geom;
 pub mod iges;
@@ -87,16 +93,28 @@ pub struct Tessellation<'a> {
 
 impl<'a> Tessellation<'a> {
     pub fn export(&self) -> export::Scene<'_> {
-        export::Scene { model: self.model, meshes: &self.meshes }
+        export::Scene {
+            model: self.model,
+            meshes: &self.meshes,
+        }
     }
 }
 
 pub fn tessellate<'a>(model: &'a Model, opts: &TessOptions) -> Tessellation<'a> {
     let (meshes, tolerance) = tess::tessellate_model(model, opts);
-    Tessellation { model, meshes, tolerance }
+    Tessellation {
+        model,
+        meshes,
+        tolerance,
+    }
 }
 
 /// Millimetres per native unit of the first root (1.0 for mm files).
 pub fn native_to_mm(model: &Model) -> f64 {
-    model.roots.first().map(|&r| model.nodes[r].xform.det3().abs().cbrt()).filter(|s| *s > 0.0).unwrap_or(1.0)
+    model
+        .roots
+        .first()
+        .map(|&r| model.nodes[r].xform.det3().abs().cbrt())
+        .filter(|s| *s > 0.0)
+        .unwrap_or(1.0)
 }

@@ -9,6 +9,8 @@
 //! ```
 use pyo3::exceptions::{PyIOError, PyValueError};
 use pyo3::prelude::*;
+
+type Group = (u32, u32, Option<(f32, f32, f32, f32)>);
 use pyo3::types::{PyBytes, PyDict, PyList};
 use sw::{export, stats, TessOptions};
 
@@ -20,12 +22,20 @@ struct Model {
 }
 
 fn tessellate(model: sw::Model, tolerance: Option<f64>, relative: f64, angle: f64) -> Model {
-    let mut opts = TessOptions { relative, angular: angle.to_radians(), ..Default::default() };
+    let mut opts = TessOptions {
+        relative,
+        angular: angle.to_radians(),
+        ..Default::default()
+    };
     if let Some(t) = tolerance {
         opts.linear = Some(t / sw::native_to_mm(&model));
     }
     let (meshes, tol) = sw::tess::tessellate_model(&model, &opts);
-    Model { model, meshes, tolerance: tol }
+    Model {
+        model,
+        meshes,
+        tolerance: tol,
+    }
 }
 
 /// Load a STEP or IGES file and tessellate it.
@@ -35,7 +45,13 @@ fn tessellate(model: sw::Model, tolerance: Option<f64>, relative: f64, angle: f6
 /// angle: angular tolerance in degrees
 #[pyfunction]
 #[pyo3(signature = (path, tolerance=None, relative=0.001, angle=28.6))]
-fn load(py: Python<'_>, path: &str, tolerance: Option<f64>, relative: f64, angle: f64) -> PyResult<Model> {
+fn load(
+    py: Python<'_>,
+    path: &str,
+    tolerance: Option<f64>,
+    relative: f64,
+    angle: f64,
+) -> PyResult<Model> {
     let bytes = std::fs::read(path).map_err(|e| PyIOError::new_err(format!("{path}: {e}")))?;
     py.detach(|| {
         let model = sw::read(&bytes).map_err(|e| e.to_string())?;
@@ -47,7 +63,13 @@ fn load(py: Python<'_>, path: &str, tolerance: Option<f64>, relative: f64, angle
 /// Load from bytes (STEP or IGES content).
 #[pyfunction]
 #[pyo3(signature = (data, tolerance=None, relative=0.001, angle=28.6))]
-fn loads(py: Python<'_>, data: &[u8], tolerance: Option<f64>, relative: f64, angle: f64) -> PyResult<Model> {
+fn loads(
+    py: Python<'_>,
+    data: &[u8],
+    tolerance: Option<f64>,
+    relative: f64,
+    angle: f64,
+) -> PyResult<Model> {
     let data = data.to_vec();
     py.detach(|| {
         let model = sw::read(&data).map_err(|e| e.to_string())?;
@@ -59,7 +81,14 @@ fn loads(py: Python<'_>, data: &[u8], tolerance: Option<f64>, relative: f64, ang
 /// Convert a file in one call; the output format follows the extension.
 #[pyfunction]
 #[pyo3(signature = (src, dst, tolerance=None, relative=0.001, angle=28.6))]
-fn convert(py: Python<'_>, src: &str, dst: &str, tolerance: Option<f64>, relative: f64, angle: f64) -> PyResult<()> {
+fn convert(
+    py: Python<'_>,
+    src: &str,
+    dst: &str,
+    tolerance: Option<f64>,
+    relative: f64,
+    angle: f64,
+) -> PyResult<()> {
     let m = load(py, src, tolerance, relative, angle)?;
     m.save(dst)
 }
@@ -101,16 +130,24 @@ impl Model {
     fn save(&self, path: &str) -> PyResult<()> {
         let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
         let mut out = Vec::new();
-        let s = export::Scene { model: &self.model, meshes: &self.meshes };
+        let s = export::Scene {
+            model: &self.model,
+            meshes: &self.meshes,
+        };
         let r = match ext.as_str() {
             "glb" => export::write_glb(&s, export::GltfOptions::default(), &mut out),
             "stl" => export::write_stl_binary(&s, &mut out),
             "obj" => export::write_obj(&s, &mut out),
             "ply" => export::write_ply(&s, &mut out),
             "3mf" => export::write_3mf(&s, &mut out),
-            _ => return Err(PyValueError::new_err(format!("unknown output format .{ext}"))),
+            _ => {
+                return Err(PyValueError::new_err(format!(
+                    "unknown output format .{ext}"
+                )))
+            }
         };
-        r.and_then(|_| std::fs::write(path, &out)).map_err(|e| PyIOError::new_err(e.to_string()))
+        r.and_then(|_| std::fs::write(path, &out))
+            .map_err(|e| PyIOError::new_err(e.to_string()))
     }
 
     /// Bodies with their meshes in file units: list of dicts with keys
@@ -121,7 +158,14 @@ impl Model {
         for (b, m) in self.model.bodies.iter().zip(&self.meshes) {
             let d = PyDict::new(py);
             d.set_item("name", &b.name)?;
-            d.set_item("kind", if b.kind == sw::model::BodyKind::Solid { "solid" } else { "shell" })?;
+            d.set_item(
+                "kind",
+                if b.kind == sw::model::BodyKind::Solid {
+                    "solid"
+                } else {
+                    "shell"
+                },
+            )?;
             d.set_item("color", color_tuple(b.color))?;
             let mut pos = Vec::with_capacity(m.mesh.positions.len() * 12);
             for p in &m.mesh.positions {
@@ -145,7 +189,12 @@ impl Model {
             d.set_item("positions", PyBytes::new(py, &pos))?;
             d.set_item("normals", PyBytes::new(py, &nrm))?;
             d.set_item("indices", PyBytes::new(py, &idx))?;
-            let groups: Vec<(u32, u32, Option<(f32, f32, f32, f32)>)> = m.mesh.groups.iter().map(|g| (g.0, g.1, color_tuple(g.2))).collect();
+            let groups: Vec<Group> = m
+                .mesh
+                .groups
+                .iter()
+                .map(|g| (g.0, g.1, color_tuple(g.2)))
+                .collect();
             d.set_item("groups", groups)?;
             out.append(d)?;
         }
@@ -193,7 +242,10 @@ impl Model {
             self.model.faces.len(),
             self.model.bodies.len(),
             self.model.instances().len(),
-            self.meshes.iter().map(|m| m.mesh.indices.len()).sum::<usize>()
+            self.meshes
+                .iter()
+                .map(|m| m.mesh.indices.len())
+                .sum::<usize>()
         )
     }
 }

@@ -22,7 +22,10 @@ pub struct GltfOptions {
 }
 impl Default for GltfOptions {
     fn default() -> Self {
-        GltfOptions { y_up: true, metres: true }
+        GltfOptions {
+            y_up: true,
+            metres: true,
+        }
     }
 }
 
@@ -81,7 +84,11 @@ pub fn write_glb<W: Write>(scene: &Scene, opts: GltfOptions, out: &mut W) -> io:
         let mut by_col: Vec<([f32; 4], Vec<[u32; 3]>)> = Vec::new();
         let f32key = |i: u32| {
             let p = m.positions[i as usize];
-            [(p.x as f32).to_bits(), (p.y as f32).to_bits(), (p.z as f32).to_bits()]
+            [
+                (p.x as f32).to_bits(),
+                (p.y as f32).to_bits(),
+                (p.z as f32).to_bits(),
+            ]
         };
         for &(first, count, col) in &m.groups {
             let c = col.or(body_col).unwrap_or(DEFAULT_COLOR);
@@ -123,9 +130,13 @@ pub fn write_glb<W: Write>(scene: &Scene, opts: GltfOptions, out: &mut W) -> io:
         }
         let nrm_len = bin.len() - nrm_off;
         let bv_pos = buffer_views.len();
-        buffer_views.push(format!("{{\"buffer\":0,\"byteOffset\":{pos_off},\"byteLength\":{pos_len},\"target\":34962}}"));
+        buffer_views.push(format!(
+            "{{\"buffer\":0,\"byteOffset\":{pos_off},\"byteLength\":{pos_len},\"target\":34962}}"
+        ));
         let bv_nrm = buffer_views.len();
-        buffer_views.push(format!("{{\"buffer\":0,\"byteOffset\":{nrm_off},\"byteLength\":{nrm_len},\"target\":34962}}"));
+        buffer_views.push(format!(
+            "{{\"buffer\":0,\"byteOffset\":{nrm_off},\"byteLength\":{nrm_len},\"target\":34962}}"
+        ));
         let acc_pos = accessors.len();
         accessors.push(format!(
             "{{\"bufferView\":{bv_pos},\"componentType\":5126,\"count\":{},\"type\":\"VEC3\",\"min\":[{},{},{}],\"max\":[{},{},{}]}}",
@@ -138,7 +149,10 @@ pub fn write_glb<W: Write>(scene: &Scene, opts: GltfOptions, out: &mut W) -> io:
             mx[2]
         ));
         let acc_nrm = accessors.len();
-        accessors.push(format!("{{\"bufferView\":{bv_nrm},\"componentType\":5126,\"count\":{},\"type\":\"VEC3\"}}", m.normals.len()));
+        accessors.push(format!(
+            "{{\"bufferView\":{bv_nrm},\"componentType\":5126,\"count\":{},\"type\":\"VEC3\"}}",
+            m.normals.len()
+        ));
         let mut prims = Vec::new();
         for (c, tris) in by_col {
             let idx_off = bin.len();
@@ -151,7 +165,10 @@ pub fn write_glb<W: Write>(scene: &Scene, opts: GltfOptions, out: &mut W) -> io:
             let bv = buffer_views.len();
             buffer_views.push(format!("{{\"buffer\":0,\"byteOffset\":{idx_off},\"byteLength\":{idx_len},\"target\":34963}}"));
             let acc = accessors.len();
-            accessors.push(format!("{{\"bufferView\":{bv},\"componentType\":5125,\"count\":{},\"type\":\"SCALAR\"}}", tris.len() * 3));
+            accessors.push(format!(
+                "{{\"bufferView\":{bv},\"componentType\":5125,\"count\":{},\"type\":\"SCALAR\"}}",
+                tris.len() * 3
+            ));
             let mi = mat_index(c, &mut materials);
             prims.push(format!("{{\"attributes\":{{\"POSITION\":{acc_pos},\"NORMAL\":{acc_nrm}}},\"indices\":{acc},\"material\":{mi}}}"));
         }
@@ -161,7 +178,11 @@ pub fn write_glb<W: Write>(scene: &Scene, opts: GltfOptions, out: &mut W) -> io:
             crate::model::BodyKind::Solid => "solid",
             crate::model::BodyKind::Shell => "shell",
         };
-        meshes_json.push(format!("{{\"name\":{},\"primitives\":[{}],\"extras\":{{\"kind\":\"{kind}\"}}}}", json_str(name), prims.join(",")));
+        meshes_json.push(format!(
+            "{{\"name\":{},\"primitives\":[{}],\"extras\":{{\"kind\":\"{kind}\"}}}}",
+            json_str(name),
+            prims.join(",")
+        ));
     }
     // nodes: model nodes; bodies become child nodes carrying the mesh
     let mut nodes_json: Vec<String> = Vec::new();
@@ -173,7 +194,10 @@ pub fn write_glb<W: Write>(scene: &Scene, opts: GltfOptions, out: &mut W) -> io:
         for &b in &n.bodies {
             if let Some(mi) = body_mesh_idx[b] {
                 let idx = n_model + extra.len();
-                extra.push(format!("{{\"name\":{},\"mesh\":{mi}}}", json_str(&model.bodies[b].name)));
+                extra.push(format!(
+                    "{{\"name\":{},\"mesh\":{mi}}}",
+                    json_str(&model.bodies[b].name)
+                ));
                 children.push(idx);
             }
         }
@@ -199,7 +223,13 @@ pub fn write_glb<W: Write>(scene: &Scene, opts: GltfOptions, out: &mut W) -> io:
         top_x = Xform::scale(0.001);
     }
     if opts.y_up {
-        let r = Xform { m: [[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, -1.0, 0.0, 0.0]] };
+        let r = Xform {
+            m: [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, -1.0, 0.0, 0.0],
+            ],
+        };
         top_x = r.then_after(&top_x);
     }
     let roots: Vec<String> = model.roots.iter().map(|r| r.to_string()).collect();
@@ -259,18 +289,27 @@ pub fn write_glb<W: Write>(scene: &Scene, opts: GltfOptions, out: &mut W) -> io:
 
 /// Iterate world-space triangles of all instances (millimetres).
 pub fn world_triangles<'a>(scene: &'a Scene) -> impl Iterator<Item = (usize, [V3; 3])> + 'a {
-    scene.model.instances().into_iter().enumerate().flat_map(move |(ii, inst)| {
-        let m = &scene.meshes[inst.body].mesh;
-        let flip = inst.xform.det3() < 0.0;
-        let x = inst.xform;
-        m.indices.iter().map(move |t| {
-            let mut p = [x.point(m.positions[t[0] as usize]), x.point(m.positions[t[1] as usize]), x.point(m.positions[t[2] as usize])];
-            if flip {
-                p.swap(1, 2);
-            }
-            (ii, p)
+    scene
+        .model
+        .instances()
+        .into_iter()
+        .enumerate()
+        .flat_map(move |(ii, inst)| {
+            let m = &scene.meshes[inst.body].mesh;
+            let flip = inst.xform.det3() < 0.0;
+            let x = inst.xform;
+            m.indices.iter().map(move |t| {
+                let mut p = [
+                    x.point(m.positions[t[0] as usize]),
+                    x.point(m.positions[t[1] as usize]),
+                    x.point(m.positions[t[2] as usize]),
+                ];
+                if flip {
+                    p.swap(1, 2);
+                }
+                (ii, p)
+            })
         })
-    })
 }
 
 pub fn write_stl_binary<W: Write>(scene: &Scene, out: &mut W) -> io::Result<()> {
@@ -297,7 +336,11 @@ pub fn write_stl_ascii<W: Write>(scene: &Scene, out: &mut W) -> io::Result<()> {
     let mut s = String::from("solid stepwright\n");
     for (_, t) in world_triangles(scene) {
         let n = (t[1] - t[0]).cross(t[2] - t[0]).normalized();
-        let _ = writeln!(s, "  facet normal {:e} {:e} {:e}\n    outer loop", n.x, n.y, n.z);
+        let _ = writeln!(
+            s,
+            "  facet normal {:e} {:e} {:e}\n    outer loop",
+            n.x, n.y, n.z
+        );
         for v in t {
             let _ = writeln!(s, "      vertex {:e} {:e} {:e}", v.x, v.y, v.z);
         }
@@ -318,7 +361,17 @@ pub fn write_obj<W: Write>(scene: &Scene, out: &mut W) -> io::Result<()> {
             continue;
         }
         let name = &scene.model.bodies[inst.body].name;
-        let _ = writeln!(s, "o {}_{}", if name.is_empty() { "body" } else { name.as_str() }.replace(' ', "_"), ii);
+        let _ = writeln!(
+            s,
+            "o {}_{}",
+            if name.is_empty() {
+                "body"
+            } else {
+                name.as_str()
+            }
+            .replace(' ', "_"),
+            ii
+        );
         for p in &m.positions {
             let q = inst.xform.point(*p);
             let _ = writeln!(s, "v {} {} {}", q.x, q.y, q.z);
@@ -329,7 +382,11 @@ pub fn write_obj<W: Write>(scene: &Scene, out: &mut W) -> io::Result<()> {
         }
         let flip = inst.xform.det3() < 0.0;
         for t in &m.indices {
-            let (a, b, c) = (t[0] as usize + base, t[1] as usize + base, t[2] as usize + base);
+            let (a, b, c) = (
+                t[0] as usize + base,
+                t[1] as usize + base,
+                t[2] as usize + base,
+            );
             let (b, c) = if flip { (c, b) } else { (b, c) };
             let _ = writeln!(s, "f {a}//{a} {b}//{b} {c}//{c}");
         }
@@ -340,8 +397,14 @@ pub fn write_obj<W: Write>(scene: &Scene, out: &mut W) -> io::Result<()> {
 
 pub fn write_ply<W: Write>(scene: &Scene, out: &mut W) -> io::Result<()> {
     let insts = scene.model.instances();
-    let nv: usize = insts.iter().map(|i| scene.meshes[i.body].mesh.positions.len()).sum();
-    let nf: usize = insts.iter().map(|i| scene.meshes[i.body].mesh.indices.len()).sum();
+    let nv: usize = insts
+        .iter()
+        .map(|i| scene.meshes[i.body].mesh.positions.len())
+        .sum();
+    let nf: usize = insts
+        .iter()
+        .map(|i| scene.meshes[i.body].mesh.indices.len())
+        .sum();
     let header = format!(
         "ply\nformat binary_little_endian 1.0\ncomment written by stepwright\nelement vertex {nv}\nproperty float x\nproperty float y\nproperty float z\nproperty float nx\nproperty float ny\nproperty float nz\nelement face {nf}\nproperty list uchar uint vertex_indices\nend_header\n"
     );
@@ -363,7 +426,11 @@ pub fn write_ply<W: Write>(scene: &Scene, out: &mut W) -> io::Result<()> {
         let flip = inst.xform.det3() < 0.0;
         for t in &m.indices {
             buf.push(3);
-            let (a, b, c) = if flip { (t[0], t[2], t[1]) } else { (t[0], t[1], t[2]) };
+            let (a, b, c) = if flip {
+                (t[0], t[2], t[1])
+            } else {
+                (t[0], t[1], t[2])
+            };
             for i in [a, b, c] {
                 buf.extend_from_slice(&(i + base).to_le_bytes());
             }
@@ -391,16 +458,24 @@ pub fn write_3mf<W: Write>(scene: &Scene, out: &mut W) -> io::Result<()> {
             .positions
             .iter()
             .map(|p| {
-                *map.entry([p.x.to_bits(), p.y.to_bits(), p.z.to_bits()]).or_insert_with(|| {
-                    verts.push(*p);
-                    verts.len() - 1
-                })
+                *map.entry([p.x.to_bits(), p.y.to_bits(), p.z.to_bits()])
+                    .or_insert_with(|| {
+                        verts.push(*p);
+                        verts.len() - 1
+                    })
             })
             .collect();
         let name = xml_escape(&model.bodies[bi].name);
-        let _ = writeln!(x, "  <object id=\"{next}\" type=\"model\" name=\"{name}\">\n   <mesh>\n    <vertices>");
+        let _ = writeln!(
+            x,
+            "  <object id=\"{next}\" type=\"model\" name=\"{name}\">\n   <mesh>\n    <vertices>"
+        );
         for v in &verts {
-            let _ = writeln!(x, "     <vertex x=\"{}\" y=\"{}\" z=\"{}\"/>", v.x as f32, v.y as f32, v.z as f32);
+            let _ = writeln!(
+                x,
+                "     <vertex x=\"{}\" y=\"{}\" z=\"{}\"/>",
+                v.x as f32, v.y as f32, v.z as f32
+            );
         }
         x.push_str("    </vertices>\n    <triangles>\n");
         for t in &m.indices {
@@ -421,19 +496,37 @@ pub fn write_3mf<W: Write>(scene: &Scene, out: &mut W) -> io::Result<()> {
             let _ = writeln!(
                 x,
                 "  <item objectid=\"{id}\" transform=\"{} {} {} {} {} {} {} {} {} {} {} {}\"/>",
-                m[0][0], m[1][0], m[2][0], m[0][1], m[1][1], m[2][1], m[0][2], m[1][2], m[2][2], m[0][3], m[1][3], m[2][3]
+                m[0][0],
+                m[1][0],
+                m[2][0],
+                m[0][1],
+                m[1][1],
+                m[2][1],
+                m[0][2],
+                m[1][2],
+                m[2][2],
+                m[0][3],
+                m[1][3],
+                m[2][3]
             );
         }
     }
     x.push_str(" </build>\n</model>\n");
     let content_types = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"model\" ContentType=\"application/vnd.ms-package.3dmanufacturing-3dmodel+xml\"/></Types>\n";
     let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Target=\"/3D/3dmodel.model\" Id=\"rel0\" Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\"/></Relationships>\n";
-    let files: Vec<(&str, &[u8])> = vec![("[Content_Types].xml", content_types.as_bytes()), ("_rels/.rels", rels.as_bytes()), ("3D/3dmodel.model", x.as_bytes())];
+    let files: Vec<(&str, &[u8])> = vec![
+        ("[Content_Types].xml", content_types.as_bytes()),
+        ("_rels/.rels", rels.as_bytes()),
+        ("3D/3dmodel.model", x.as_bytes()),
+    ];
     write_zip_stored(&files, out)
 }
 
 fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 fn crc32(data: &[u8]) -> u32 {
@@ -443,7 +536,11 @@ fn crc32(data: &[u8]) -> u32 {
         for (i, e) in t.iter_mut().enumerate() {
             let mut c = i as u32;
             for _ in 0..8 {
-                c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+                c = if c & 1 != 0 {
+                    0xEDB8_8320 ^ (c >> 1)
+                } else {
+                    c >> 1
+                };
             }
             *e = c;
         }

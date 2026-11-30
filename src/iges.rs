@@ -146,7 +146,11 @@ fn parse(bytes: &[u8]) -> Result<Iges, Error> {
     }
     let gp = tokenize(&g, delim, rec);
     let unit_flag = gp.get(13).map(|x| x.i()).unwrap_or(2);
-    let scale = gp.get(12).map(|x| x.f()).filter(|x| *x > 0.0).unwrap_or(1.0);
+    let scale = gp
+        .get(12)
+        .map(|x| x.f())
+        .filter(|x| *x > 0.0)
+        .unwrap_or(1.0);
     let unit_name = match gp.get(14) {
         Some(P::Str(s)) => s.to_ascii_uppercase(),
         _ => String::new(),
@@ -174,7 +178,12 @@ fn parse(bytes: &[u8]) -> Result<Iges, Error> {
     let lines: Vec<&str> = d.lines().collect();
     let mut des = HashMap::new();
     let mut order = Vec::new();
-    let fld = |l: &str, k: usize| -> String { l.get(k * 8..(k * 8 + 8).min(l.len())).unwrap_or("").trim().to_string() };
+    let fld = |l: &str, k: usize| -> String {
+        l.get(k * 8..(k * 8 + 8).min(l.len()))
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
     let mut i = 0;
     while i + 1 < lines.len() {
         let (a, b) = (lines[i], lines[i + 1]);
@@ -186,7 +195,16 @@ fn parse(bytes: &[u8]) -> Result<Iges, Error> {
         let color: i64 = fld(b, 2).parse().unwrap_or(0);
         let form: i32 = fld(b, 4).parse().unwrap_or(0);
         let _ = pstart;
-        des.insert(de_num, De { ty, xform, status, color, form });
+        des.insert(
+            de_num,
+            De {
+                ty,
+                xform,
+                status,
+                color,
+                form,
+            },
+        );
         order.push(de_num);
         i += 2;
     }
@@ -203,7 +221,12 @@ fn parse(bytes: &[u8]) -> Result<Iges, Error> {
         let toks = tokenize(&s, delim, rec);
         params.insert(de, toks);
     }
-    Ok(Iges { des, params, order, mm_per_unit: mm })
+    Ok(Iges {
+        des,
+        params,
+        order,
+        mm_per_unit: mm,
+    })
 }
 
 struct Dec<'a> {
@@ -239,11 +262,23 @@ impl<'a> Dec<'a> {
         let q = self.p(de);
         let g = |k: usize| q.get(k).map(|x| x.f()).unwrap_or(0.0);
         let x = Xform {
-            m: [[g(1), g(2), g(3), g(4)], [g(5), g(6), g(7), g(8)], [g(9), g(10), g(11), g(12)]],
+            m: [
+                [g(1), g(2), g(3), g(4)],
+                [g(5), g(6), g(7), g(8)],
+                [g(9), g(10), g(11), g(12)],
+            ],
         };
-        let x = if x.det3().abs() < 1e-30 { Xform::IDENTITY } else { x };
+        let x = if x.det3().abs() < 1e-30 {
+            Xform::IDENTITY
+        } else {
+            x
+        };
         let parent = self.ig.des.get(&de).map(|d| d.xform).unwrap_or(0);
-        let x = if parent > 0 && parent != de && depth < 16 { self.matrix(parent, depth + 1).then_after(&x) } else { x };
+        let x = if parent > 0 && parent != de && depth < 16 {
+            self.matrix(parent, depth + 1).then_after(&x)
+        } else {
+            x
+        };
         self.xforms.insert(de, x);
         x
     }
@@ -312,23 +347,39 @@ impl<'a> Dec<'a> {
                     1 if a * f < 0.0 && c * f < 0.0 && b.abs() < 1e-12 => {
                         let ra = (-f / a).sqrt();
                         let rb = (-f / c).sqrt();
-                        Some(Curve::Ellipse { f: fr, a: ra, b: rb })
+                        Some(Curve::Ellipse {
+                            f: fr,
+                            a: ra,
+                            b: rb,
+                        })
                     }
                     2 if b.abs() < 1e-12 => {
-                        let (ra, rb) = if -f / a > 0.0 { ((-f / a).sqrt(), (f / c).abs().sqrt()) } else { ((f / c).abs().sqrt(), (-f / a).abs().sqrt()) };
-                        Some(Curve::Hyperbola { f: fr, a: ra, b: rb })
+                        let (ra, rb) = if -f / a > 0.0 {
+                            ((-f / a).sqrt(), (f / c).abs().sqrt())
+                        } else {
+                            ((f / c).abs().sqrt(), (-f / a).abs().sqrt())
+                        };
+                        Some(Curve::Hyperbola {
+                            f: fr,
+                            a: ra,
+                            b: rb,
+                        })
                     }
                     3 => {
                         // y^2 = 4 p x form: A=0, C=1, D=-4p
                         let d = g(4);
                         if c.abs() > 1e-12 {
-                            Some(Curve::Parabola { f: fr, focal: (-d / (4.0 * c)).abs() })
+                            Some(Curve::Parabola {
+                                f: fr,
+                                focal: (-d / (4.0 * c)).abs(),
+                            })
                         } else {
                             None
                         }
                     }
                     _ => {
-                        self.warnings.push(format!("IGES 104 form {} unsupported", self.form(de)));
+                        self.warnings
+                            .push(format!("IGES 104 form {} unsupported", self.form(de)));
                         None
                     }
                 }
@@ -385,14 +436,23 @@ impl<'a> Dec<'a> {
                 let base = 7;
                 let knots: Vec<f64> = (0..nk).map(|i| g(base + i)).collect();
                 let w: Vec<f64> = (0..n).map(|i| g(base + nk + i)).collect();
-                let cp: Vec<V3> = (0..n).map(|i| v3(g(base + nk + n + 3 * i), g(base + nk + n + 3 * i + 1), g(base + nk + n + 3 * i + 2))).collect();
+                let cp: Vec<V3> = (0..n)
+                    .map(|i| {
+                        v3(
+                            g(base + nk + n + 3 * i),
+                            g(base + nk + n + 3 * i + 1),
+                            g(base + nk + n + 3 * i + 2),
+                        )
+                    })
+                    .collect();
                 let v0 = g(base + nk + 4 * n);
                 let v1 = g(base + nk + 4 * n + 1);
                 let b = BCurve::new(m.max(1), cp, Some(w), knots)?;
                 let c = Curve::BSpline(Arc::new(b));
                 let (a, e) = c.range();
                 // restrict to [v0, v1] when it is a proper sub-range
-                if v1 > v0 && (v0 > a + 1e-12 || v1 < e - 1e-12) && v0 >= a - 1e-9 && v1 <= e + 1e-9 {
+                if v1 > v0 && (v0 > a + 1e-12 || v1 < e - 1e-12) && v0 >= a - 1e-9 && v1 <= e + 1e-9
+                {
                     return Some(Curve::Composite(Arc::new(vec![(c, v0, v1)])));
                 }
                 Some(c)
@@ -445,10 +505,15 @@ impl<'a> Dec<'a> {
                 let base = self.curve(g(1) as i64)?;
                 let d = g(4);
                 let n = v3(g(8), g(9), g(10));
-                Some(Curve::Offset3d { basis: Box::new(base), dist: d, refdir: n })
+                Some(Curve::Offset3d {
+                    basis: Box::new(base),
+                    dist: d,
+                    refdir: n,
+                })
             }
             other => {
-                self.warnings.push(format!("IGES curve entity {other} unsupported"));
+                self.warnings
+                    .push(format!("IGES curve entity {other} unsupported"));
                 None
             }
         }
@@ -509,7 +574,11 @@ impl<'a> Dec<'a> {
         }
         let s = self.surface_raw(de).map(|s| {
             let x = self.xform_of(de);
-            Arc::new(if x.is_identity() { s } else { s.transformed(&x) })
+            Arc::new(if x.is_identity() {
+                s
+            } else {
+                s.transformed(&x)
+            })
         });
         self.surfaces.insert(de, s.clone());
         s
@@ -558,7 +627,8 @@ impl<'a> Dec<'a> {
                 Some(Surface::BSpline(Arc::new(b)))
             }
             190 => {
-                let f = self.frame_from(gi(1), gi(2), if self.form(de) == 1 { gi(3) } else { 0 })?;
+                let f =
+                    self.frame_from(gi(1), gi(2), if self.form(de) == 1 { gi(3) } else { 0 })?;
                 Some(Surface::Plane { f })
             }
             108 => {
@@ -568,37 +638,60 @@ impl<'a> Dec<'a> {
                     return None;
                 }
                 let o = n * (g(4) / n.norm2());
-                Some(Surface::Plane { f: Frame::new(o, Some(n), None) })
+                Some(Surface::Plane {
+                    f: Frame::new(o, Some(n), None),
+                })
             }
             192 => {
-                let f = self.frame_from(gi(1), gi(2), if self.form(de) == 1 { gi(4) } else { 0 })?;
+                let f =
+                    self.frame_from(gi(1), gi(2), if self.form(de) == 1 { gi(4) } else { 0 })?;
                 Some(Surface::Cylinder { f, r: g(3) })
             }
             194 => {
-                let f = self.frame_from(gi(1), gi(2), if self.form(de) == 1 { gi(5) } else { 0 })?;
-                Some(Surface::Cone { f, r: g(3), tan_a: g(4).to_radians().tan() })
+                let f =
+                    self.frame_from(gi(1), gi(2), if self.form(de) == 1 { gi(5) } else { 0 })?;
+                Some(Surface::Cone {
+                    f,
+                    r: g(3),
+                    tan_a: g(4).to_radians().tan(),
+                })
             }
             196 => {
-                let f = self.frame_from(gi(1), gi(3), if self.form(de) == 1 { gi(4) } else { 0 })?;
+                let f =
+                    self.frame_from(gi(1), gi(3), if self.form(de) == 1 { gi(4) } else { 0 })?;
                 Some(Surface::Sphere { f, r: g(2) })
             }
             198 => {
-                let f = self.frame_from(gi(1), gi(2), if self.form(de) == 1 { gi(5) } else { 0 })?;
-                Some(Surface::Torus { f, major: g(3), minor: g(4) })
+                let f =
+                    self.frame_from(gi(1), gi(2), if self.form(de) == 1 { gi(5) } else { 0 })?;
+                Some(Surface::Torus {
+                    f,
+                    major: g(3),
+                    minor: g(4),
+                })
             }
             120 => {
                 // axis line, generatrix, start/end angle: u = angle, v = curve parameter
                 let line = self.curve(gi(1))?;
                 let c = self.curve(gi(2))?;
-                let Curve::Line { p, d } = line else { return None };
-                Some(Surface::Revolution { c, o: p, axis: d.normalized() })
+                let Curve::Line { p, d } = line else {
+                    return None;
+                };
+                Some(Surface::Revolution {
+                    c,
+                    o: p,
+                    axis: d.normalized(),
+                })
             }
             122 => {
                 let c = self.curve(gi(1))?;
                 let (a, _) = self.natural_range(gi(1), &c);
                 let start = c.eval(a);
                 let end = v3(g(2), g(3), g(4));
-                Some(Surface::Extrusion { c, dir: end - start })
+                Some(Surface::Extrusion {
+                    c,
+                    dir: end - start,
+                })
             }
             118 => {
                 let a = self.curve(gi(1))?;
@@ -613,10 +706,14 @@ impl<'a> Dec<'a> {
             }
             140 => {
                 let base = self.surface(gi(5))?;
-                Some(Surface::Offset { basis: base, d: g(4) })
+                Some(Surface::Offset {
+                    basis: base,
+                    d: g(4),
+                })
             }
             other => {
-                self.warnings.push(format!("IGES surface entity {other} unsupported"));
+                self.warnings
+                    .push(format!("IGES surface entity {other} unsupported"));
                 None
             }
         }
@@ -627,7 +724,12 @@ impl<'a> Dec<'a> {
         if c < 0 {
             let q = self.p(-c);
             let g = |k: usize| q.get(k).map(|x| x.f()).unwrap_or(0.0);
-            return Some([(g(1) / 100.0) as f32, (g(2) / 100.0) as f32, (g(3) / 100.0) as f32, 1.0]);
+            return Some([
+                (g(1) / 100.0) as f32,
+                (g(2) / 100.0) as f32,
+                (g(3) / 100.0) as f32,
+                1.0,
+            ]);
         }
         let rgb = match c {
             1 => [0.0, 0.0, 0.0],
@@ -647,8 +749,18 @@ impl<'a> Dec<'a> {
 /// Read an IGES file into the B-rep model.
 pub fn read(bytes: &[u8]) -> Result<Model, Error> {
     let ig = parse(bytes)?;
-    let mut d = Dec { ig: &ig, curves: HashMap::new(), surfaces: HashMap::new(), xforms: HashMap::new(), warnings: vec![] };
-    let mut model = Model { source_system: "IGES".into(), schema: "IGES".into(), ..Default::default() };
+    let mut d = Dec {
+        ig: &ig,
+        curves: HashMap::new(),
+        surfaces: HashMap::new(),
+        xforms: HashMap::new(),
+        warnings: vec![],
+    };
+    let mut model = Model {
+        source_system: "IGES".into(),
+        schema: "IGES".into(),
+        ..Default::default()
+    };
     // vertex lists (502)
     let mut vlists: HashMap<i64, Vec<V3>> = HashMap::new();
     for &de in &ig.order {
@@ -699,47 +811,69 @@ pub fn read(bytes: &[u8]) -> Result<Model, Error> {
                     continue; // vertex-type entry
                 }
                 let eid = edge_id(list, idx);
-                if !model.edges.contains_key(&eid) {
+                if let std::collections::hash_map::Entry::Vacant(e) = model.edges.entry(eid) {
                     let eq = d.p(list).to_vec();
                     let egi = |k: usize| eq.get(k).map(|x| x.i()).unwrap_or(0);
                     let b = 2 + 5 * (idx as usize - 1);
                     let cde = egi(b);
                     let (sv, si, tv, ti) = (egi(b + 1), egi(b + 2), egi(b + 3), egi(b + 4));
-                    let vs = vlists.get(&sv).and_then(|l| l.get(si as usize - 1)).copied();
-                    let ve = vlists.get(&tv).and_then(|l| l.get(ti as usize - 1)).copied();
+                    let vs = vlists
+                        .get(&sv)
+                        .and_then(|l| l.get(si as usize - 1))
+                        .copied();
+                    let ve = vlists
+                        .get(&tv)
+                        .and_then(|l| l.get(ti as usize - 1))
+                        .copied();
                     let curve = d.curve(cde);
                     if let (Some(a), Some(bp)) = (vs, ve) {
                         // IGES edges follow their curve's direction from start to terminate vertex
-                        model.edges.insert(eid, Edge { curve: curve.map(Arc::new), start: a, end: bp, same_sense: true });
+                        e.insert(Edge {
+                            curve: curve.map(Arc::new),
+                            start: a,
+                            end: bp,
+                            same_sense: true,
+                        });
                     } else {
                         continue;
                     }
                 }
                 es.push((eid, of));
             }
-            loops.push(Loop { outer: outer_first && li == 0, orientation: true, bound: Bound::Edges(es) });
+            loops.push(Loop {
+                outer: outer_first && li == 0,
+                orientation: true,
+                bound: Bound::Edges(es),
+            });
         }
         let i = model.faces.len();
         // IGES 120 is parameterised (t, theta); ours is (theta, t), so its normal is reversed
         let same_sense = d.ty(gi(1)) != 120;
-        model.faces.push(Face { id: fde as u64, surface, same_sense, loops, color: d.colour(fde) });
+        model.faces.push(Face {
+            id: fde as u64,
+            surface,
+            same_sense,
+            loops,
+            color: d.colour(fde),
+        });
         face_index.insert(fde, i);
         Some(i)
     };
-    let mut shell_faces = |d: &mut Dec, model: &mut Model, sde: i64, flip: bool| -> Vec<(usize, bool)> {
-        let q = d.p(sde).to_vec();
-        let gi = |k: usize| q.get(k).map(|x| x.i()).unwrap_or(0);
-        let n = gi(1) as usize;
-        let mut out = vec![];
-        for k in 0..n {
-            let fde = gi(2 + 2 * k);
-            let of = gi(3 + 2 * k) == 1;
-            if let Some(fi) = face_from_510(d, model, fde) {
-                out.push((fi, of != flip));
+    let mut shell_faces =
+        |d: &mut Dec, model: &mut Model, sde: i64, flip: bool| -> Vec<(usize, bool)> {
+            let q = d.p(sde).to_vec();
+            let gi = |k: usize| q.get(k).map(|x| x.i()).unwrap_or(0);
+            let n = gi(1) as usize;
+            let mut out = vec![];
+            for k in 0..n {
+                let fde = gi(2 + 2 * k);
+                let of = gi(3 + 2 * k) == 1;
+                if let Some(fi) = face_from_510(d, model, fde) {
+                    out.push((fi, of != flip));
+                }
             }
-        }
-        out
-    };
+            out
+        };
     let independent = |de: i64| -> bool {
         let st = format!("{:0>8}", ig.des[&de].status);
         // status: 8 digits, subordinate switch in digits 3-4; 01 = physically dependent
@@ -763,7 +897,13 @@ pub fn read(bytes: &[u8]) -> Result<Model, Error> {
                 let faces = shell_faces(&mut d, &mut model, de, false);
                 bodies_root.push(model.bodies.len());
                 // a closed shell that bounds a volume is reported as a solid
-                model.bodies.push(Body { id: de as u64, name: format!("shell {de}"), kind: BodyKind::Shell, faces, color: d.colour(de) });
+                model.bodies.push(Body {
+                    id: de as u64,
+                    name: format!("shell {de}"),
+                    kind: BodyKind::Shell,
+                    faces,
+                    color: d.colour(de),
+                });
             }
             186 => {
                 let q = d.p(de).to_vec();
@@ -773,11 +913,22 @@ pub fn read(bytes: &[u8]) -> Result<Model, Error> {
                 let mut faces = shell_faces(&mut d, &mut model, gi(1), gi(2) != 1);
                 let nv = gi(3) as usize;
                 for k in 0..nv {
-                    faces.extend(shell_faces(&mut d, &mut model, gi(4 + 2 * k), gi(5 + 2 * k) != 1));
+                    faces.extend(shell_faces(
+                        &mut d,
+                        &mut model,
+                        gi(4 + 2 * k),
+                        gi(5 + 2 * k) != 1,
+                    ));
                 }
                 bodies_root.push(model.bodies.len());
                 let color = d.colour(de);
-                model.bodies.push(Body { id: de as u64, name: format!("solid {de}"), kind: BodyKind::Solid, faces, color });
+                model.bodies.push(Body {
+                    id: de as u64,
+                    name: format!("solid {de}"),
+                    kind: BodyKind::Solid,
+                    faces,
+                    color,
+                });
             }
             144 | 143 if independent(de) => {
                 // trimmed (bounded) surface: each boundary curve becomes a closed single-edge loop
@@ -800,7 +951,10 @@ pub fn read(bytes: &[u8]) -> Result<Model, Error> {
                 };
                 let surface = d.surface(sde);
                 let mut loops = vec![];
-                let uv_ok = matches!(d.ty(sde), 128 | 192 | 194 | 196 | 198) && std::env::var("STEPWRIGHT_IGES_UV_ANALYTIC").map(|v| v != "0").unwrap_or(true);
+                let uv_ok = matches!(d.ty(sde), 128 | 192 | 194 | 196 | 198)
+                    && std::env::var("STEPWRIGHT_IGES_UV_ANALYTIC")
+                        .map(|v| v != "0")
+                        .unwrap_or(true);
                 for (bde, outer) in bounds {
                     // parameter-space trimming curve (exact for B-spline surfaces)
                     if uv_ok && d.ty(bde) == 142 {
@@ -817,7 +971,11 @@ pub fn read(bytes: &[u8]) -> Result<Model, Error> {
                                     }
                                 };
                                 if !segs.is_empty() {
-                                    loops.push(Loop { outer, orientation: true, bound: Bound::Uv(segs) });
+                                    loops.push(Loop {
+                                        outer,
+                                        orientation: true,
+                                        bound: Bound::Uv(segs),
+                                    });
                                     continue;
                                 }
                             }
@@ -859,24 +1017,68 @@ pub fn read(bytes: &[u8]) -> Result<Model, Error> {
                     next_synth += 1;
                     // represent the closed boundary as one edge running over its full range
                     let seg = Curve::Composite(Arc::new(vec![(c, a, b)]));
-                    model.edges.insert(eid, Edge { curve: Some(Arc::new(seg)), start: p0, end: if p0.dist(p1) < 1e-7 * (1.0 + p0.norm()) { p0 } else { p1 }, same_sense: true });
-                    loops.push(Loop { outer, orientation: true, bound: Bound::Edges(vec![(eid, true)]) });
+                    model.edges.insert(
+                        eid,
+                        Edge {
+                            curve: Some(Arc::new(seg)),
+                            start: p0,
+                            end: if p0.dist(p1) < 1e-7 * (1.0 + p0.norm()) {
+                                p0
+                            } else {
+                                p1
+                            },
+                            same_sense: true,
+                        },
+                    );
+                    loops.push(Loop {
+                        outer,
+                        orientation: true,
+                        bound: Bound::Edges(vec![(eid, true)]),
+                    });
                 }
                 let fi = model.faces.len();
                 let same_sense = d.ty(sde) != 120;
-                model.faces.push(Face { id: de as u64, surface, same_sense, loops, color: d.colour(de) });
+                model.faces.push(Face {
+                    id: de as u64,
+                    surface,
+                    same_sense,
+                    loops,
+                    color: d.colour(de),
+                });
                 bodies_root.push(model.bodies.len());
-                model.bodies.push(Body { id: de as u64, name: format!("face {de}"), kind: BodyKind::Shell, faces: vec![(fi, true)], color: d.colour(de) });
+                model.bodies.push(Body {
+                    id: de as u64,
+                    name: format!("face {de}"),
+                    kind: BodyKind::Shell,
+                    faces: vec![(fi, true)],
+                    color: d.colour(de),
+                });
             }
-            128 | 190 | 192 | 194 | 196 | 198 | 120 | 122 | 118 if independent(de) && format!("{:0>8}", ig.des[&de].status)[2..4] == *"00" && format!("{:0>8}", ig.des[&de].status)[4..6] == *"00" => {
+            128 | 190 | 192 | 194 | 196 | 198 | 120 | 122 | 118
+                if independent(de)
+                    && format!("{:0>8}", ig.des[&de].status)[2..4] == *"00"
+                    && format!("{:0>8}", ig.des[&de].status)[4..6] == *"00" =>
+            {
                 // untrimmed surface used as geometry: natural bounds (only when finite)
                 if let Some(s) = d.surface(de) {
                     let (u0, _, v0, _) = s.domain();
                     if u0.is_finite() && v0.is_finite() {
                         let fi = model.faces.len();
-                        model.faces.push(Face { id: de as u64, surface: Some(s), same_sense: true, loops: vec![], color: d.colour(de) });
+                        model.faces.push(Face {
+                            id: de as u64,
+                            surface: Some(s),
+                            same_sense: true,
+                            loops: vec![],
+                            color: d.colour(de),
+                        });
                         bodies_root.push(model.bodies.len());
-                        model.bodies.push(Body { id: de as u64, name: format!("surface {de}"), kind: BodyKind::Shell, faces: vec![(fi, true)], color: d.colour(de) });
+                        model.bodies.push(Body {
+                            id: de as u64,
+                            name: format!("surface {de}"),
+                            kind: BodyKind::Shell,
+                            faces: vec![(fi, true)],
+                            color: d.colour(de),
+                        });
                     }
                 }
             }
@@ -884,9 +1086,17 @@ pub fn read(bytes: &[u8]) -> Result<Model, Error> {
         }
     }
     if model.bodies.is_empty() {
-        return Err(Error::Empty("IGES: no solids, shells or surfaces found".into()));
+        return Err(Error::Empty(
+            "IGES: no solids, shells or surfaces found".into(),
+        ));
     }
-    let root = Node { name: "IGES".into(), xform: Xform::scale(ig.mm_per_unit), bodies: bodies_root, children: vec![], color: None };
+    let root = Node {
+        name: "IGES".into(),
+        xform: Xform::scale(ig.mm_per_unit),
+        bodies: bodies_root,
+        children: vec![],
+        color: None,
+    };
     model.nodes.push(root);
     model.roots.push(0);
     model.warnings = d.warnings;

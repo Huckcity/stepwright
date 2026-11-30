@@ -156,7 +156,10 @@ struct Lexer<'a> {
 
 impl<'a> Lexer<'a> {
     fn err<T>(&self, msg: impl Into<String>) -> Result<T, ParseError> {
-        Err(ParseError { msg: msg.into(), line: self.line })
+        Err(ParseError {
+            msg: msg.into(),
+            line: self.line,
+        })
     }
     #[inline]
     fn skip_ws(&mut self) {
@@ -174,7 +177,9 @@ impl<'a> Lexer<'a> {
             }
             if self.i + 1 < self.s.len() && self.s[self.i] == b'/' && self.s[self.i + 1] == b'*' {
                 self.i += 2;
-                while self.i + 1 < self.s.len() && !(self.s[self.i] == b'*' && self.s[self.i + 1] == b'/') {
+                while self.i + 1 < self.s.len()
+                    && !(self.s[self.i] == b'*' && self.s[self.i + 1] == b'/')
+                {
                     if self.s[self.i] == b'\n' {
                         self.line += 1;
                     }
@@ -226,7 +231,8 @@ impl<'a> Lexer<'a> {
             } else if c == b'.' || c == b'E' || c == b'e' {
                 is_real = true;
                 self.i += 1;
-                if (c == b'E' || c == b'e') && matches!(self.s.get(self.i), Some(b'+') | Some(b'-')) {
+                if (c == b'E' || c == b'e') && matches!(self.s.get(self.i), Some(b'+') | Some(b'-'))
+                {
                     self.i += 1;
                 }
             } else {
@@ -317,7 +323,12 @@ impl<'a> Lexer<'a> {
             }
             b'.' => {
                 // enumeration .XYZ.  (or a real like .5, tolerated)
-                if self.s.get(self.i + 1).map(|c| c.is_ascii_digit()).unwrap_or(false) {
+                if self
+                    .s
+                    .get(self.i + 1)
+                    .map(|c| c.is_ascii_digit())
+                    .unwrap_or(false)
+                {
                     return self.number();
                 }
                 self.i += 1;
@@ -325,7 +336,10 @@ impl<'a> Lexer<'a> {
                 while self.i < self.s.len() && self.s[self.i] != b'.' {
                     self.i += 1;
                 }
-                let t = std::str::from_utf8(&self.s[st..self.i]).unwrap_or("").trim().to_ascii_uppercase();
+                let t = std::str::from_utf8(&self.s[st..self.i])
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_uppercase();
                 self.i += 1;
                 Ok(Value::Enum(t))
             }
@@ -414,7 +428,9 @@ pub fn decode_string(raw: &[u8]) -> String {
                 let w = if rest[2] == b'2' { 4 } else { 8 };
                 let mut j = i + 4;
                 while j + w <= raw.len() && raw[j] != b'\\' {
-                    let h = std::str::from_utf8(&raw[j..j + w]).ok().and_then(|h| u32::from_str_radix(h, 16).ok());
+                    let h = std::str::from_utf8(&raw[j..j + w])
+                        .ok()
+                        .and_then(|h| u32::from_str_radix(h, 16).ok());
                     if let Some(ch) = h.and_then(char::from_u32) {
                         out.push(ch);
                     }
@@ -428,7 +444,10 @@ pub fn decode_string(raw: &[u8]) -> String {
                 continue;
             }
             if rest.starts_with(b"\\X\\") && i + 5 <= raw.len() {
-                if let Some(v) = std::str::from_utf8(&raw[i + 3..i + 5]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                if let Some(v) = std::str::from_utf8(&raw[i + 3..i + 5])
+                    .ok()
+                    .and_then(|h| u8::from_str_radix(h, 16).ok())
+                {
                     out.push(v as char);
                 }
                 i += 5;
@@ -495,7 +514,10 @@ impl Interner {
 
 fn str_list(v: &Value) -> Vec<String> {
     match v {
-        Value::List(l) => l.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect(),
+        Value::List(l) => l
+            .iter()
+            .filter_map(|x| x.as_str().map(|s| s.to_string()))
+            .collect(),
         Value::Str(s) => vec![s.clone()],
         _ => vec![],
     }
@@ -503,7 +525,11 @@ fn str_list(v: &Value) -> Vec<String> {
 
 /// Parse a complete exchange file.
 pub fn parse(data: &[u8]) -> Result<StepFile, ParseError> {
-    let mut lx = Lexer { s: data, i: 0, line: 1 };
+    let mut lx = Lexer {
+        s: data,
+        i: 0,
+        line: 1,
+    };
     // Skip a UTF-8 BOM.
     if data.starts_with(&[0xEF, 0xBB, 0xBF]) {
         lx.i = 3;
@@ -535,9 +561,16 @@ pub fn parse(data: &[u8]) -> Result<StepFile, ParseError> {
                     let args = lx.args(&mut it)?;
                     lx.expect(b';')?;
                     match name.as_str() {
-                        "FILE_DESCRIPTION" => header.description = args.first().map(str_list).unwrap_or_default(),
+                        "FILE_DESCRIPTION" => {
+                            header.description = args.first().map(str_list).unwrap_or_default()
+                        }
                         "FILE_NAME" => {
-                            let s = |k: usize| args.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            let s = |k: usize| {
+                                args.get(k)
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("")
+                                    .to_string()
+                            };
                             header.file_name = s(0);
                             header.time_stamp = s(1);
                             header.author = args.get(2).map(str_list).unwrap_or_default();
@@ -545,7 +578,9 @@ pub fn parse(data: &[u8]) -> Result<StepFile, ParseError> {
                             header.preprocessor = s(4);
                             header.originating_system = s(5);
                         }
-                        "FILE_SCHEMA" => header.schema = args.first().map(str_list).unwrap_or_default(),
+                        "FILE_SCHEMA" => {
+                            header.schema = args.first().map(str_list).unwrap_or_default()
+                        }
                         _ => {}
                     }
                 }
@@ -574,7 +609,10 @@ pub fn parse(data: &[u8]) -> Result<StepFile, ParseError> {
                     while lx.i < data.len() && data[lx.i].is_ascii_digit() {
                         lx.i += 1;
                     }
-                    let id: u64 = match std::str::from_utf8(&data[st..lx.i]).ok().and_then(|t| t.parse().ok()) {
+                    let id: u64 = match std::str::from_utf8(&data[st..lx.i])
+                        .ok()
+                        .and_then(|t| t.parse().ok())
+                    {
                         Some(v) => v,
                         None => return lx.err("bad entity id"),
                     };
@@ -630,7 +668,14 @@ pub fn parse(data: &[u8]) -> Result<StepFile, ParseError> {
             other => return lx.err(format!("unexpected section keyword '{other}'")),
         }
     }
-    Ok(StepFile { header, names: it.names, name_ids: it.ids, ids, entities, index })
+    Ok(StepFile {
+        header,
+        names: it.names,
+        name_ids: it.ids,
+        ids,
+        entities,
+        index,
+    })
 }
 
 #[cfg(test)]

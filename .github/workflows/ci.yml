@@ -1,0 +1,55 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --release -- -D warnings
+      - run: cargo test --release
+      - name: CLI smoke test
+        shell: bash
+        run: |
+          cargo run --release --bin stepwright -- tests/fixtures/bracket_02.step -o out.stl --report r.json
+          cargo run --release --bin stepwright -- tests/fixtures/revolve_spline_00.igs -o out.glb
+          test -s out.stl && test -s out.glb && grep -q '"boundary_edges": 0' r.json
+  wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p stepwright-wasm --profile wasm --target wasm32-unknown-unknown
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: PyO3/maturin-action@v1
+        with:
+          working-directory: bindings/python
+          args: --release --out dist
+          manylinux: auto
+      - run: |
+          pip install bindings/python/dist/*.whl
+          python -c "import stepwright as s; m = s.load('tests/fixtures/assembly_01.step'); print(m); assert len(m.instances()) == 14"

@@ -8,23 +8,47 @@ use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub enum Curve {
     /// p + t*d
-    Line { p: V3, d: V3 },
+    Line {
+        p: V3,
+        d: V3,
+    },
     /// o + r(cos t x + sin t y)
-    Circle { f: Frame, r: f64 },
-    Ellipse { f: Frame, a: f64, b: f64 },
+    Circle {
+        f: Frame,
+        r: f64,
+    },
+    Ellipse {
+        f: Frame,
+        a: f64,
+        b: f64,
+    },
     /// o + a cosh t x + b sinh t y
-    Hyperbola { f: Frame, a: f64, b: f64 },
+    Hyperbola {
+        f: Frame,
+        a: f64,
+        b: f64,
+    },
     /// o + f t^2 x + 2 f t y
-    Parabola { f: Frame, focal: f64 },
+    Parabola {
+        f: Frame,
+        focal: f64,
+    },
     BSpline(Arc<BCurve>),
     /// Vertices; parameter i at vertex i.
     Polyline(Arc<Vec<V3>>),
     /// Segment k covers [k, k+1] and maps linearly onto (curve, t0, t1).
     Composite(Arc<Vec<(Curve, f64, f64)>>),
     /// A 2D curve (x=u, y=v) on a surface.
-    OnSurface { s: Arc<Surface>, c: Box<Curve> },
+    OnSurface {
+        s: Arc<Surface>,
+        c: Box<Curve>,
+    },
     /// basis + distance * normalize(T x ref)
-    Offset3d { basis: Box<Curve>, dist: f64, refdir: V3 },
+    Offset3d {
+        basis: Box<Curve>,
+        dist: f64,
+        refdir: V3,
+    },
 }
 
 impl Curve {
@@ -64,15 +88,27 @@ impl Curve {
             Curve::Line { p, d } => (*p + *d * t, *d, V3::ZERO),
             Curve::Circle { f, r } => {
                 let (s, c) = t.sin_cos();
-                (f.o + f.x * (r * c) + f.y * (r * s), f.x * (-r * s) + f.y * (r * c), f.x * (-r * c) + f.y * (-r * s))
+                (
+                    f.o + f.x * (r * c) + f.y * (r * s),
+                    f.x * (-r * s) + f.y * (r * c),
+                    f.x * (-r * c) + f.y * (-r * s),
+                )
             }
             Curve::Ellipse { f, a, b } => {
                 let (s, c) = t.sin_cos();
-                (f.o + f.x * (a * c) + f.y * (b * s), f.x * (-a * s) + f.y * (b * c), f.x * (-a * c) + f.y * (-b * s))
+                (
+                    f.o + f.x * (a * c) + f.y * (b * s),
+                    f.x * (-a * s) + f.y * (b * c),
+                    f.x * (-a * c) + f.y * (-b * s),
+                )
             }
             Curve::Hyperbola { f, a, b } => {
                 let (ch, sh) = (t.cosh(), t.sinh());
-                (f.o + f.x * (a * ch) + f.y * (b * sh), f.x * (a * sh) + f.y * (b * ch), f.x * (a * ch) + f.y * (b * sh))
+                (
+                    f.o + f.x * (a * ch) + f.y * (b * sh),
+                    f.x * (a * sh) + f.y * (b * ch),
+                    f.x * (a * ch) + f.y * (b * sh),
+                )
             }
             Curve::Parabola { f, focal } => (
                 f.o + f.x * (focal * t * t) + f.y * (2.0 * focal * t),
@@ -106,7 +142,11 @@ impl Curve {
                 let d1b = su2 * dq2.x + sv2 * dq2.y;
                 (p, d1, (d1b - d1) / h)
             }
-            Curve::Offset3d { basis, dist, refdir } => {
+            Curve::Offset3d {
+                basis,
+                dist,
+                refdir,
+            } => {
                 let f = |t: f64| {
                     let (p, d1, _) = basis.eval_d(t);
                     p + d1.cross(*refdir).normalized() * *dist
@@ -131,7 +171,9 @@ impl Curve {
     /// Natural parameter range (may be infinite).
     pub fn range(&self) -> (f64, f64) {
         match self {
-            Curve::Line { .. } | Curve::Hyperbola { .. } | Curve::Parabola { .. } => (f64::NEG_INFINITY, f64::INFINITY),
+            Curve::Line { .. } | Curve::Hyperbola { .. } | Curve::Parabola { .. } => {
+                (f64::NEG_INFINITY, f64::INFINITY)
+            }
             Curve::Circle { .. } | Curve::Ellipse { .. } => (0.0, TAU),
             Curve::BSpline(b) => b.range(),
             Curve::Polyline(p) => (0.0, (p.len().max(2) - 1) as f64),
@@ -223,7 +265,11 @@ impl Curve {
             }
             Curve::Composite(s) => (0..=(s.len() * 16)).map(|i| i as f64 / 16.0).collect(),
             _ => {
-                let (a, b) = if a.is_finite() && b.is_finite() { (a, b) } else { (-1e3, 1e3) };
+                let (a, b) = if a.is_finite() && b.is_finite() {
+                    (a, b)
+                } else {
+                    (-1e3, 1e3)
+                };
                 (0..=64).map(|i| a + (b - a) * i as f64 / 64.0).collect()
             }
         };
@@ -279,24 +325,55 @@ fn newton_curve(c: &Curve, p: V3, t0: f64, range: Option<(f64, f64)>, per: Optio
 #[derive(Clone, Debug)]
 pub enum Surface {
     /// o + u x + v y
-    Plane { f: Frame },
+    Plane {
+        f: Frame,
+    },
     /// o + r(cos u x + sin u y) + v z
-    Cylinder { f: Frame, r: f64 },
+    Cylinder {
+        f: Frame,
+        r: f64,
+    },
     /// o + (r + v tan a)(cos u x + sin u y) + v z
-    Cone { f: Frame, r: f64, tan_a: f64 },
+    Cone {
+        f: Frame,
+        r: f64,
+        tan_a: f64,
+    },
     /// o + r cos v (cos u x + sin u y) + r sin v z
-    Sphere { f: Frame, r: f64 },
+    Sphere {
+        f: Frame,
+        r: f64,
+    },
     /// o + (R + r cos v)(cos u x + sin u y) + r sin v z
-    Torus { f: Frame, major: f64, minor: f64 },
+    Torus {
+        f: Frame,
+        major: f64,
+        minor: f64,
+    },
     BSpline(Arc<BSurf>),
     /// Rotate curve(v) about the axis by angle u.
-    Revolution { c: Curve, o: V3, axis: V3 },
+    Revolution {
+        c: Curve,
+        o: V3,
+        axis: V3,
+    },
     /// curve(u) + v * dir
-    Extrusion { c: Curve, dir: V3 },
+    Extrusion {
+        c: Curve,
+        dir: V3,
+    },
     /// basis + d * n
-    Offset { basis: Arc<Surface>, d: f64 },
+    Offset {
+        basis: Arc<Surface>,
+        d: f64,
+    },
     /// (1-v) a(lerp(ra, u)) + v b(lerp(rb, u)), u, v in [0, 1] (IGES ruled surface)
-    Ruled { a: Curve, b: Curve, ra: (f64, f64), rb: (f64, f64) },
+    Ruled {
+        a: Curve,
+        b: Curve,
+        ra: (f64, f64),
+        rb: (f64, f64),
+    },
 }
 
 #[inline]
@@ -357,7 +434,11 @@ impl Surface {
                 let (s, c) = u.sin_cos();
                 let radial = f.x * c + f.y * s;
                 let rr = r + v * tan_a;
-                (f.o + radial * rr + f.z * v, (f.y * c - f.x * s) * rr, radial * *tan_a + f.z)
+                (
+                    f.o + radial * rr + f.z * v,
+                    (f.y * c - f.x * s) * rr,
+                    radial * *tan_a + f.z,
+                )
             }
             Surface::Sphere { f, r } => {
                 let (su, cu) = u.sin_cos();
@@ -394,7 +475,11 @@ impl Surface {
             Surface::Ruled { a, b, ra, rb } => {
                 let (pa, da, _) = a.eval_d(ra.0 + (ra.1 - ra.0) * u);
                 let (pb, db, _) = b.eval_d(rb.0 + (rb.1 - rb.0) * u);
-                (pa * (1.0 - v) + pb * v, da * ((ra.1 - ra.0) * (1.0 - v)) + db * ((rb.1 - rb.0) * v), pb - pa)
+                (
+                    pa * (1.0 - v) + pb * v,
+                    da * ((ra.1 - ra.0) * (1.0 - v)) + db * ((rb.1 - rb.0) * v),
+                    pb - pa,
+                )
             }
             Surface::Offset { .. } => {
                 let p = self.eval(u, v);
@@ -414,7 +499,14 @@ impl Surface {
             return n.normalized();
         }
         // singular point: sample a small step inside
-        for (du, dv) in [(1e-5, 0.0), (0.0, 1e-5), (0.0, -1e-5), (-1e-5, 0.0), (1e-5, 1e-5), (-1e-5, -1e-5)] {
+        for (du, dv) in [
+            (1e-5, 0.0),
+            (0.0, 1e-5),
+            (0.0, -1e-5),
+            (-1e-5, 0.0),
+            (1e-5, 1e-5),
+            (-1e-5, -1e-5),
+        ] {
             let (_, a, b) = self.eval_d1(u + du, v + dv);
             let n = a.cross(b);
             if n.norm2() > 1e-300 {
@@ -426,9 +518,11 @@ impl Surface {
 
     pub fn period_u(&self) -> Option<f64> {
         match self {
-            Surface::Cylinder { .. } | Surface::Cone { .. } | Surface::Sphere { .. } | Surface::Torus { .. } | Surface::Revolution { .. } => {
-                Some(TAU)
-            }
+            Surface::Cylinder { .. }
+            | Surface::Cone { .. }
+            | Surface::Sphere { .. }
+            | Surface::Torus { .. }
+            | Surface::Revolution { .. } => Some(TAU),
             Surface::BSpline(b) => b.per_u,
             Surface::Extrusion { c, .. } => c.period(),
             Surface::Offset { basis, .. } => basis.period_u(),
@@ -501,7 +595,11 @@ impl Surface {
                 let v = ((rho - r) * tan_a + l.z) / (1.0 + tan_a * tan_a);
                 // the point might be on the far nappe; check the sign of the radius
                 let rr = r + v * tan_a;
-                let u = if rr >= 0.0 { l.y.atan2(l.x) } else { (-l.y).atan2(-l.x) };
+                let u = if rr >= 0.0 {
+                    l.y.atan2(l.x)
+                } else {
+                    (-l.y).atan2(-l.x)
+                };
                 v2(u, v)
             }
             Surface::Sphere { f, .. } => {
@@ -674,8 +772,16 @@ impl Surface {
                 dv *= 0.5;
             }
             last_d = last_d.min(d);
-            let lim_u = if u0.is_finite() && u1.is_finite() { (u1 - u0) * 0.3 } else { f64::INFINITY };
-            let lim_v = if v0.is_finite() && v1.is_finite() { (v1 - v0) * 0.3 } else { f64::INFINITY };
+            let lim_u = if u0.is_finite() && u1.is_finite() {
+                (u1 - u0) * 0.3
+            } else {
+                f64::INFINITY
+            };
+            let lim_v = if v0.is_finite() && v1.is_finite() {
+                (v1 - v0) * 0.3
+            } else {
+                f64::INFINITY
+            };
             du = du.clamp(-lim_u, lim_u);
             dv = dv.clamp(-lim_v, lim_v);
             let mut nu = uv.u + du;
@@ -710,13 +816,24 @@ impl Surface {
             Surface::Sphere { .. } if of_v => vec![-PI / 2.0, PI / 2.0],
             Surface::Cone { r, tan_a, .. } if of_v && tan_a.abs() > 1e-12 => vec![-r / tan_a],
             Surface::Offset { basis, .. } => basis.singular_params(of_v),
-            Surface::BSpline(_) | Surface::Revolution { .. } | Surface::Extrusion { .. } | Surface::Ruled { .. } => {
+            Surface::BSpline(_)
+            | Surface::Revolution { .. }
+            | Surface::Extrusion { .. }
+            | Surface::Ruled { .. } => {
                 let (u0, u1, v0, v1) = self.domain();
-                let (a, b, c, d) = if of_v { (v0, v1, u0, u1) } else { (u0, u1, v0, v1) };
+                let (a, b, c, d) = if of_v {
+                    (v0, v1, u0, u1)
+                } else {
+                    (u0, u1, v0, v1)
+                };
                 if !(a.is_finite() && b.is_finite()) {
                     return vec![];
                 }
-                let (c, d) = if c.is_finite() && d.is_finite() { (c, d) } else { (0.0, TAU) };
+                let (c, d) = if c.is_finite() && d.is_finite() {
+                    (c, d)
+                } else {
+                    (0.0, TAU)
+                };
                 let mut out = vec![];
                 for t in [a, b] {
                     let pts: Vec<V3> = (0..=8)
@@ -730,7 +847,11 @@ impl Surface {
                         })
                         .collect();
                     let len: f64 = pts.windows(2).map(|x| x[0].dist(x[1])).sum();
-                    let mid = if of_v { self.eval(0.5 * (c + d), 0.5 * (a + b)) } else { self.eval(0.5 * (a + b), 0.5 * (c + d)) };
+                    let mid = if of_v {
+                        self.eval(0.5 * (c + d), 0.5 * (a + b))
+                    } else {
+                        self.eval(0.5 * (a + b), 0.5 * (c + d))
+                    };
                     let size = pts[0].dist(mid).max(1e-12);
                     if len < 1e-9 * size {
                         out.push(t);
@@ -774,7 +895,10 @@ fn sample_params(bp: &[f64], p: usize, cap: usize) -> Vec<f64> {
     v.push(*bp.last().unwrap());
     if v.len() > cap * 2 {
         let step = v.len() as f64 / (cap * 2) as f64;
-        v = (0..cap * 2).map(|i| v[(i as f64 * step) as usize]).chain(std::iter::once(*bp.last().unwrap())).collect();
+        v = (0..cap * 2)
+            .map(|i| v[(i as f64 * step) as usize])
+            .chain(std::iter::once(*bp.last().unwrap()))
+            .collect();
     }
     v
 }
@@ -795,7 +919,11 @@ fn bspline_closed(b: &BSurf, in_u: bool) -> Option<f64> {
     });
     let tol = 1e-7 * (1.0 + bb.diag());
     for k in 0..n_b {
-        let (first, last) = if in_u { (b.ctrl(0, k), b.ctrl(n_a - 1, k)) } else { (b.ctrl(k, 0), b.ctrl(k, n_a - 1)) };
+        let (first, last) = if in_u {
+            (b.ctrl(0, k), b.ctrl(n_a - 1, k))
+        } else {
+            (b.ctrl(k, 0), b.ctrl(k, n_a - 1))
+        };
         if first.dist(last) > tol {
             return None;
         }
@@ -821,44 +949,6 @@ fn bspline_closed(b: &BSurf, in_u: bool) -> Option<f64> {
     Some(e - a)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn analytic_inversions_round_trip() {
-        let f = Frame::new(v3(1.0, 2.0, 3.0), Some(v3(0.3, 0.2, 1.0)), Some(v3(1.0, 0.0, 0.0)));
-        let surfs = vec![
-            Surface::Plane { f },
-            Surface::Cylinder { f, r: 2.5 },
-            Surface::Cone { f, r: 2.0, tan_a: 0.4 },
-            Surface::Sphere { f, r: 3.0 },
-            Surface::Torus { f, major: 5.0, minor: 1.5 },
-        ];
-        for s in &surfs {
-            for &(u, v) in &[(0.3, 0.2), (2.0, -0.5), (-1.0, 1.1)] {
-                let p = s.eval(u, v);
-                let uv = s.invert(p, Some(v2(u, v)));
-                assert!(s.eval(uv.u, uv.v).dist(p) < 1e-9, "{} {u} {v} -> {:?}", s.kind(), uv);
-                let (_, su, sv) = s.eval_d1(u, v);
-                let h = 1e-6;
-                let fu = (s.eval(u + h, v) - s.eval(u - h, v)) / (2.0 * h);
-                let fv = (s.eval(u, v + h) - s.eval(u, v - h)) / (2.0 * h);
-                assert!((fu - su).norm() < 1e-5 && (fv - sv).norm() < 1e-5, "{}", s.kind());
-            }
-        }
-    }
-    #[test]
-    fn revolution_inversion() {
-        let c = Curve::Line { p: v3(2.0, 0.0, 0.0), d: v3(0.5, 0.0, 1.0) };
-        let s = Surface::Revolution { c, o: V3::ZERO, axis: V3::Z };
-        for &(u, v) in &[(0.3, 0.2), (2.0, 1.5), (-2.5, 0.7)] {
-            let p = s.eval(u, v);
-            let uv = s.invert(p, None);
-            assert!(s.eval(uv.u, uv.v).dist(p) < 1e-8, "{u} {v} -> {uv:?}");
-        }
-    }
-}
-
 fn xf_frame(x: &Xform, f: &Frame) -> Frame {
     let o = x.point(f.o);
     let z = x.vector(f.z);
@@ -871,11 +961,28 @@ impl Curve {
     pub fn transformed(&self, x: &Xform) -> Curve {
         let s = x.det3().abs().cbrt();
         match self {
-            Curve::Line { p, d } => Curve::Line { p: x.point(*p), d: x.vector(*d) },
-            Curve::Circle { f, r } => Curve::Circle { f: xf_frame(x, f), r: r * s },
-            Curve::Ellipse { f, a, b } => Curve::Ellipse { f: xf_frame(x, f), a: a * s, b: b * s },
-            Curve::Hyperbola { f, a, b } => Curve::Hyperbola { f: xf_frame(x, f), a: a * s, b: b * s },
-            Curve::Parabola { f, focal } => Curve::Parabola { f: xf_frame(x, f), focal: focal * s },
+            Curve::Line { p, d } => Curve::Line {
+                p: x.point(*p),
+                d: x.vector(*d),
+            },
+            Curve::Circle { f, r } => Curve::Circle {
+                f: xf_frame(x, f),
+                r: r * s,
+            },
+            Curve::Ellipse { f, a, b } => Curve::Ellipse {
+                f: xf_frame(x, f),
+                a: a * s,
+                b: b * s,
+            },
+            Curve::Hyperbola { f, a, b } => Curve::Hyperbola {
+                f: xf_frame(x, f),
+                a: a * s,
+                b: b * s,
+            },
+            Curve::Parabola { f, focal } => Curve::Parabola {
+                f: xf_frame(x, f),
+                focal: focal * s,
+            },
             Curve::BSpline(b) => {
                 let mut nb = (**b).clone();
                 for c in nb.cw.iter_mut() {
@@ -885,10 +992,27 @@ impl Curve {
                 }
                 Curve::BSpline(Arc::new(nb))
             }
-            Curve::Polyline(p) => Curve::Polyline(Arc::new(p.iter().map(|q| x.point(*q)).collect())),
-            Curve::Composite(segs) => Curve::Composite(Arc::new(segs.iter().map(|(c, a, b)| (c.transformed(x), *a, *b)).collect())),
-            Curve::OnSurface { s: srf, c } => Curve::OnSurface { s: Arc::new(srf.transformed(x)), c: c.clone() },
-            Curve::Offset3d { basis, dist, refdir } => Curve::Offset3d { basis: Box::new(basis.transformed(x)), dist: dist * s, refdir: x.vector(*refdir).normalized() },
+            Curve::Polyline(p) => {
+                Curve::Polyline(Arc::new(p.iter().map(|q| x.point(*q)).collect()))
+            }
+            Curve::Composite(segs) => Curve::Composite(Arc::new(
+                segs.iter()
+                    .map(|(c, a, b)| (c.transformed(x), *a, *b))
+                    .collect(),
+            )),
+            Curve::OnSurface { s: srf, c } => Curve::OnSurface {
+                s: Arc::new(srf.transformed(x)),
+                c: c.clone(),
+            },
+            Curve::Offset3d {
+                basis,
+                dist,
+                refdir,
+            } => Curve::Offset3d {
+                basis: Box::new(basis.transformed(x)),
+                dist: dist * s,
+                refdir: x.vector(*refdir).normalized(),
+            },
         }
     }
 }
@@ -898,10 +1022,24 @@ impl Surface {
         let s = x.det3().abs().cbrt();
         match self {
             Surface::Plane { f } => Surface::Plane { f: xf_frame(x, f) },
-            Surface::Cylinder { f, r } => Surface::Cylinder { f: xf_frame(x, f), r: r * s },
-            Surface::Cone { f, r, tan_a } => Surface::Cone { f: xf_frame(x, f), r: r * s, tan_a: *tan_a },
-            Surface::Sphere { f, r } => Surface::Sphere { f: xf_frame(x, f), r: r * s },
-            Surface::Torus { f, major, minor } => Surface::Torus { f: xf_frame(x, f), major: major * s, minor: minor * s },
+            Surface::Cylinder { f, r } => Surface::Cylinder {
+                f: xf_frame(x, f),
+                r: r * s,
+            },
+            Surface::Cone { f, r, tan_a } => Surface::Cone {
+                f: xf_frame(x, f),
+                r: r * s,
+                tan_a: *tan_a,
+            },
+            Surface::Sphere { f, r } => Surface::Sphere {
+                f: xf_frame(x, f),
+                r: r * s,
+            },
+            Surface::Torus { f, major, minor } => Surface::Torus {
+                f: xf_frame(x, f),
+                major: major * s,
+                minor: minor * s,
+            },
             Surface::BSpline(b) => {
                 let mut nb = (**b).clone();
                 for c in nb.cw.iter_mut() {
@@ -911,10 +1049,91 @@ impl Surface {
                 }
                 Surface::BSpline(Arc::new(nb))
             }
-            Surface::Revolution { c, o, axis } => Surface::Revolution { c: c.transformed(x), o: x.point(*o), axis: x.vector(*axis).normalized() },
-            Surface::Extrusion { c, dir } => Surface::Extrusion { c: c.transformed(x), dir: x.vector(*dir) },
-            Surface::Offset { basis, d } => Surface::Offset { basis: Arc::new(basis.transformed(x)), d: d * s },
-            Surface::Ruled { a, b, ra, rb } => Surface::Ruled { a: a.transformed(x), b: b.transformed(x), ra: *ra, rb: *rb },
+            Surface::Revolution { c, o, axis } => Surface::Revolution {
+                c: c.transformed(x),
+                o: x.point(*o),
+                axis: x.vector(*axis).normalized(),
+            },
+            Surface::Extrusion { c, dir } => Surface::Extrusion {
+                c: c.transformed(x),
+                dir: x.vector(*dir),
+            },
+            Surface::Offset { basis, d } => Surface::Offset {
+                basis: Arc::new(basis.transformed(x)),
+                d: d * s,
+            },
+            Surface::Ruled { a, b, ra, rb } => Surface::Ruled {
+                a: a.transformed(x),
+                b: b.transformed(x),
+                ra: *ra,
+                rb: *rb,
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn analytic_inversions_round_trip() {
+        let f = Frame::new(
+            v3(1.0, 2.0, 3.0),
+            Some(v3(0.3, 0.2, 1.0)),
+            Some(v3(1.0, 0.0, 0.0)),
+        );
+        let surfs = vec![
+            Surface::Plane { f },
+            Surface::Cylinder { f, r: 2.5 },
+            Surface::Cone {
+                f,
+                r: 2.0,
+                tan_a: 0.4,
+            },
+            Surface::Sphere { f, r: 3.0 },
+            Surface::Torus {
+                f,
+                major: 5.0,
+                minor: 1.5,
+            },
+        ];
+        for s in &surfs {
+            for &(u, v) in &[(0.3, 0.2), (2.0, -0.5), (-1.0, 1.1)] {
+                let p = s.eval(u, v);
+                let uv = s.invert(p, Some(v2(u, v)));
+                assert!(
+                    s.eval(uv.u, uv.v).dist(p) < 1e-9,
+                    "{} {u} {v} -> {:?}",
+                    s.kind(),
+                    uv
+                );
+                let (_, su, sv) = s.eval_d1(u, v);
+                let h = 1e-6;
+                let fu = (s.eval(u + h, v) - s.eval(u - h, v)) / (2.0 * h);
+                let fv = (s.eval(u, v + h) - s.eval(u, v - h)) / (2.0 * h);
+                assert!(
+                    (fu - su).norm() < 1e-5 && (fv - sv).norm() < 1e-5,
+                    "{}",
+                    s.kind()
+                );
+            }
+        }
+    }
+    #[test]
+    fn revolution_inversion() {
+        let c = Curve::Line {
+            p: v3(2.0, 0.0, 0.0),
+            d: v3(0.5, 0.0, 1.0),
+        };
+        let s = Surface::Revolution {
+            c,
+            o: V3::ZERO,
+            axis: V3::Z,
+        };
+        for &(u, v) in &[(0.3, 0.2), (2.0, 1.5), (-2.5, 0.7)] {
+            let p = s.eval(u, v);
+            let uv = s.invert(p, None);
+            assert!(s.eval(uv.u, uv.v).dist(p) < 1e-8, "{u} {v} -> {uv:?}");
         }
     }
 }

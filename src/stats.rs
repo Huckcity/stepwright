@@ -25,11 +25,18 @@ impl MeshStats {
 /// Measure a mesh after applying `xf`.
 pub fn measure(m: &Mesh, xf: &Xform) -> MeshStats {
     let pts: Vec<V3> = m.positions.iter().map(|p| xf.point(*p)).collect();
-    let mut st = MeshStats { triangles: m.indices.len(), ..Default::default() };
+    let mut st = MeshStats {
+        triangles: m.indices.len(),
+        ..Default::default()
+    };
     for p in &pts {
         st.bbox.add(*p);
     }
-    let c = if st.bbox.is_empty() { V3::ZERO } else { (st.bbox.min + st.bbox.max) * 0.5 };
+    let c = if st.bbox.is_empty() {
+        V3::ZERO
+    } else {
+        (st.bbox.min + st.bbox.max) * 0.5
+    };
     let mut vol = 0.0;
     let mut area = 0.0;
     for t in &m.indices {
@@ -52,7 +59,8 @@ pub fn measure(m: &Mesh, xf: &Xform) -> MeshStats {
             *weld.entry(k).or_insert(n)
         })
         .collect();
-    let mut edges: HashMap<(u32, u32), (u32, u32)> = HashMap::with_capacity(m.indices.len() * 3 / 2);
+    let mut edges: HashMap<(u32, u32), (u32, u32)> =
+        HashMap::with_capacity(m.indices.len() * 3 / 2);
     for t in &m.indices {
         for k in 0..3 {
             let a = ids[t[k] as usize];

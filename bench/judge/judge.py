@@ -117,6 +117,7 @@ def deviation(path, pts, mesh_tris, tol_mm, n_rev):
         ds = BRepExtrema_DistShapeShape(v, comp)
         fwd.append(ds.Value() if ds.IsDone() else float("inf"))
     rev = []
+    mesh_bbox = None
     if mesh_tris is not None:
         BRepMesh_IncrementalMesh(comp, tol_mm * 0.25, False, 0.2, True)
         samples = []
@@ -142,6 +143,9 @@ def deviation(path, pts, mesh_tris, tol_mm, n_rev):
             nodes = np.array([[q.X(), q.Y(), q.Z()] for q in (tri.Node(i).Transformed(tr) for i in range(1, tri.NbNodes() + 1))])
             tris = np.array([tri.Triangle(i).Get() for i in range(1, tri.NbTriangles() + 1)]) - 1
             allv.append(nodes); allf.append(tris + off); off += len(nodes)
+        if allv:
+            V_ = np.concatenate(allv)
+            mesh_bbox = list(V_.min(axis=0)) + list(V_.max(axis=0))
         if allv and len(fwd):
             om = trimesh.Trimesh(vertices=np.concatenate(allv), faces=np.concatenate(allf), process=False)
             _, dm, _ = trimesh.proximity.closest_point(om, np.array(pts))
@@ -156,7 +160,7 @@ def deviation(path, pts, mesh_tris, tol_mm, n_rev):
             tm = trimesh.Trimesh(vertices=V, faces=F, process=False)
             _, d, _ = trimesh.proximity.closest_point(tm, C[idx])
             rev = list(d)
-    return fwd, rev
+    return fwd, rev, mesh_bbox
 
 def judge_one(path, args):
     name = os.path.basename(path)
@@ -218,7 +222,12 @@ def judge_one(path, args):
         V = np.concatenate([pw for pw, _ in allpts]); offs = np.cumsum([0] + [len(pw) for pw, _ in allpts])[:-1]
         F = np.concatenate([t.astype(np.int64) + o for (pw, t), o in zip(allpts, offs)])
         try:
-            fwd, rev = deviation(path, cents, (V, F), rec["tol_mm"], args.samples)
+            fwd, rev, mb = deviation(path, cents, (V, F), rec["tol_mm"], args.samples)
+            if mb is not None and np.isfinite(bmin).all():
+                # OCCT's fine mesh (within tol/4 of the surface) gives a tight reference box
+                # even where its "optimal" B-spline box is loose
+                d2 = float(max(np.max(np.abs(bmin - np.array(mb[:3]))), np.max(np.abs(bmax - np.array(mb[3:])))))
+                rec["dbox"] = min(rec["dbox"], (d2 + 0.25 * rec["tol_mm"]) / max(rec.get("diag", 1), 1e-12))
             d = np.array(fwd)
             rec["dev_max"] = float(d.max()); rec["dev_p99"] = float(np.percentile(d, 99)); rec["dev_n"] = len(d)
             if rev:

@@ -800,7 +800,7 @@ pub fn read(bytes: &[u8]) -> Result<Model, Error> {
                 };
                 let surface = d.surface(sde);
                 let mut loops = vec![];
-                let uv_ok = d.ty(sde) == 128;
+                let uv_ok = matches!(d.ty(sde), 128 | 192 | 194 | 196 | 198) && std::env::var("STEPWRIGHT_IGES_UV_ANALYTIC").map(|v| v != "0").unwrap_or(true);
                 for (bde, outer) in bounds {
                     // parameter-space trimming curve (exact for B-spline surfaces)
                     if uv_ok && d.ty(bde) == 142 {
@@ -863,7 +863,8 @@ pub fn read(bytes: &[u8]) -> Result<Model, Error> {
                     loops.push(Loop { outer, orientation: true, bound: Bound::Edges(vec![(eid, true)]) });
                 }
                 let fi = model.faces.len();
-                model.faces.push(Face { id: de as u64, surface, same_sense: true, loops, color: d.colour(de) });
+                let same_sense = d.ty(sde) != 120;
+                model.faces.push(Face { id: de as u64, surface, same_sense, loops, color: d.colour(de) });
                 bodies_root.push(model.bodies.len());
                 model.bodies.push(Body { id: de as u64, name: format!("face {de}"), kind: BodyKind::Shell, faces: vec![(fi, true)], color: d.colour(de) });
             }

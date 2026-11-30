@@ -12,7 +12,7 @@ for k, pw, tris, pl in inst:
     c = pw[tris].mean(axis=1)
     idx = np.random.default_rng(0).choice(len(c), size=min(int(sys.argv[3]) if len(sys.argv)>3 else 4000, len(c)), replace=False)
     cents += [tuple(c[i]) for i in idx]
-fwd, _ = judge.deviation(path, cents, None, rep["tolerance_mm"], 0)
+fwd, _, _ = judge.deviation(path, cents, None, rep["tolerance_mm"], 0)
 order = np.argsort(fwd)[::-1]
 print("tol_mm", rep["tolerance_mm"])
 for i in order[:8]:

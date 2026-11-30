@@ -2176,6 +2176,20 @@ pub fn tessellate_model(model: &Model, opts: &TessOptions) -> (Vec<BodyMesh>, f6
                 Err(e) => bm.failed_faces.push((model.faces[fi].id, e.clone())),
             }
         }
+        if let Some((pos, tris)) = model.pretessellated.get(&out.len()) {
+            // already triangulated: flat normals, vertices split per triangle
+            let mut m = Mesh::default();
+            for t in tris {
+                let (a, b, c) = (pos[t[0] as usize], pos[t[1] as usize], pos[t[2] as usize]);
+                let n = (b - a).cross(c - a).normalized();
+                let k = m.positions.len() as u32;
+                m.positions.extend([a, b, c]);
+                m.normals.extend([n, n, n]);
+                m.indices.push([k, k + 1, k + 2]);
+            }
+            m.groups.push((0, m.indices.len() as u32, b.color));
+            parts.push(m);
+        }
         if b.kind == BodyKind::Solid {
             orient_solid(&mut parts);
         }

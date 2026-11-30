@@ -81,6 +81,9 @@ pub struct Model {
     pub schema: String,
     /// Modelling tolerance from the file (in native units), if declared.
     pub uncertainty: Option<f64>,
+    /// Bodies that arrive already triangulated (AP242 tessellated geometry), by body index:
+    /// (positions, triangles) in native units.
+    pub pretessellated: HashMap<usize, (Vec<V3>, Vec<[u32; 3]>)>,
 }
 
 /// A body placed in the world (millimetres).

@@ -74,7 +74,7 @@ def one(path, args):
         occ = occt_run(path, tol, 0.5)
     except Exception as e:
         return {"file": name, "error": "occt: " + str(e)[:100]}
-    ra = ref["solid_area"] + ref["free_area"]; rv = ref["volume"]
+    ra = ref["solid_area"] + ref["free_area"]; rv = sum(abs(s["volume"]) for s in ref["solids"])
     out = {"file": name, "tol_mm": tol, "ref_volume": rv, "ref_area": ra, "mine": mine, "occt": occ}
     for k, m in (("mine", mine), ("occt", occ)):
         m["dv"] = abs(m["volume"] - rv) / rv if rv > 0 else 0.0

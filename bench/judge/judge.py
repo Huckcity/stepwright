@@ -194,6 +194,8 @@ def judge_one(path, args):
             n_sol += 1; vol += v
             if be or bad: open_solids += 1
         if len(tris): allpts.append((pw, tris))
+    # solid volumes are positive by definition (OpenCascade reports some reversed solids negative)
+    ref["volume"] = sum(abs(s["volume"]) for s in ref["solids"])
     rec.update({"n_solids": n_sol, "ref_solids": ref["n_solids"], "volume": vol, "ref_volume": ref["volume"],
                 "area": area, "ref_area": ref["solid_area"] + ref["free_area"], "open_solids": open_solids})
     rv = ref["volume"]; ra = rec["ref_area"]

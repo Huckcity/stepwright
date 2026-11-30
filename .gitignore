@@ -11,3 +11,4 @@ bench/runs/
 __pycache__/
 /target-wasm
 site/pkg/
+bench/bin/

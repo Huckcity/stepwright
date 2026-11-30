@@ -73,6 +73,7 @@ def mesh_props(pw, tris, plocal):
     _, inv = np.unique(plocal, axis=0, return_inverse=True)
     inv = inv.reshape(-1)
     t = inv[tris]
+    t = t[(t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2])]  # drop degenerate
     e = np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]])
     e = e[e[:, 0] != e[:, 1]]
     key = np.minimum(e[:, 0], e[:, 1]).astype(np.int64) * (1 << 31) + np.maximum(e[:, 0], e[:, 1])
@@ -179,13 +180,14 @@ def judge_one(path, args):
     rv = ref["volume"]; ra = rec["ref_area"]
     rec["dv"] = (vol - rv) / rv if rv > 0 else (0.0 if abs(vol) < 1e-9 else 1.0)
     rec["da"] = (area - ra) / ra if ra > 0 else (0.0 if area < 1e-9 else 1.0)
-    rb = ref.get("bbox")
+    rb = ref.get("face_bbox", ref.get("bbox"))
     if rb and np.isfinite(bmin).all():
         diag = math.dist(rb[:3], rb[3:])
         rec["dbox"] = float(max(np.max(np.abs(bmin - np.array(rb[:3]))), np.max(np.abs(bmax - np.array(rb[3:]))))) / max(diag, 1e-12)
         rec["diag"] = diag
     else:
         rec["dbox"] = 1.0 if rb else 0.0
+        rec["diag"] = math.dist(rb[:3], rb[3:]) if rb else 1.0
     rec["tol_mm"] = rep.get("tolerance_mm", args.rel * rec.get("diag", 1))
     rec["ref_solid_area"] = ref["solid_area"]
     # deviation sampling: triangle centroids (catch wrong trimming) + reverse coverage

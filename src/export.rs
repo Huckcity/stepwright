@@ -79,9 +79,22 @@ pub fn write_glb<W: Write>(scene: &Scene, opts: GltfOptions, out: &mut W) -> io:
         let body_col = model.bodies[bi].color;
         // group triangles by colour
         let mut by_col: Vec<([f32; 4], Vec<[u32; 3]>)> = Vec::new();
+        let f32key = |i: u32| {
+            let p = m.positions[i as usize];
+            [(p.x as f32).to_bits(), (p.y as f32).to_bits(), (p.z as f32).to_bits()]
+        };
         for &(first, count, col) in &m.groups {
             let c = col.or(body_col).unwrap_or(DEFAULT_COLOR);
-            let tris = &m.indices[first as usize..(first + count) as usize];
+            // drop triangles that collapse when positions are stored as f32
+            let tris: Vec<[u32; 3]> = m.indices[first as usize..(first + count) as usize]
+                .iter()
+                .filter(|t| {
+                    let (a, b, d) = (f32key(t[0]), f32key(t[1]), f32key(t[2]));
+                    a != b && b != d && a != d
+                })
+                .copied()
+                .collect();
+            let tris = &tris[..];
             match by_col.iter_mut().find(|x| x.0 == c) {
                 Some(x) => x.1.extend_from_slice(tris),
                 None => by_col.push((c, tris.to_vec())),

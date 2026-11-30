@@ -657,25 +657,61 @@ fn resolve_periodic(ctx: &FaceCtx, loops: &mut [(Vec<LPt>, Vec<(u64, bool)>, boo
     if let Some(s0) = seam_val {
         // window [s0, s0 + per]
         let interior_left = ctx.same_sense;
+        let on_lo = |x: f64| (x - s0).abs() < 1e-7 * per;
+        let on_hi = |x: f64| (x - s0 - per).abs() < 1e-7 * per;
         for (li, (pts, seq, _)) in loops.iter_mut().enumerate() {
             let n = pts.len();
-            // seam edge traversal direction from the 'other' parameter
+            let is_seam_pt = |p: &LPt| p.edge < is_seam_edge[li].len() && is_seam_edge[li][p.edge];
+            // 1. wrap every non-seam point into the window
+            for i in 0..n {
+                if pts[i].pole || is_seam_pt(&pts[i]) {
+                    continue;
+                }
+                let x = wrap_into(get(pts[i].uv), s0, per);
+                set(&mut pts[i].uv, x);
+            }
+            // 2. decide the side of each seam occurrence from unambiguous neighbours, falling
+            //    back to the loop-orientation convention
             let mut side: Vec<Option<f64>> = vec![None; seq.len()];
             for k in 0..seq.len() {
                 if !is_seam_edge[li][k] {
                     continue;
                 }
-                let ps: Vec<V2> = pts.iter().filter(|p| p.edge == k).map(|p| p.uv).collect();
-                if ps.len() < 2 {
-                    // a single sample: decide from the next point
-                    side[k] = None;
+                let idx: Vec<usize> = (0..n).filter(|&i| pts[i].edge == k).collect();
+                if idx.is_empty() {
                     continue;
                 }
-                let d = other(*ps.last().unwrap()) - other(ps[0]);
-                // in_u: travelling +v with interior on the left => right boundary (s0+per)
-                // !in_u (seam of constant v): travelling +u with interior on the left => bottom (s0)
-                let up = d > 0.0;
-                let hi = if in_u { up == interior_left } else { up != interior_left };
+                let mut votes = 0i32;
+                // walk backwards from the first point and forwards from the last
+                for dir in [-1isize, 1] {
+                    let from = if dir < 0 { idx[0] } else { *idx.last().unwrap() };
+                    for step in 1..n {
+                        let j = ((from as isize + dir * step as isize).rem_euclid(n as isize)) as usize;
+                        let pj = &pts[j];
+                        if pj.pole || is_seam_pt(pj) {
+                            continue;
+                        }
+                        let y = get(pj.uv);
+                        if on_lo(y) || on_hi(y) {
+                            continue;
+                        }
+                        votes += if y - s0 > per / 2.0 { 1 } else { -1 };
+                        break;
+                    }
+                }
+                let hi = if votes != 0 {
+                    votes > 0
+                } else {
+                    let ps: Vec<V2> = idx.iter().map(|&i| pts[i].uv).collect();
+                    let d = if ps.len() >= 2 { other(*ps.last().unwrap()) - other(ps[0]) } else { 0.0 };
+                    // in_u: travelling +v with interior on the left => right boundary (s0+per)
+                    let up = d > 0.0;
+                    if in_u {
+                        up == interior_left
+                    } else {
+                        up != interior_left
+                    }
+                };
                 side[k] = Some(if hi { s0 + per } else { s0 });
             }
             for i in 0..n {
@@ -686,13 +722,10 @@ fn resolve_periodic(ctx: &FaceCtx, loops: &mut [(Vec<LPt>, Vec<(u64, bool)>, boo
                 if k < side.len() {
                     if let Some(x) = side[k] {
                         set(&mut pts[i].uv, x);
-                        continue;
                     }
                 }
-                let x = wrap_into(get(pts[i].uv), s0, per);
-                set(&mut pts[i].uv, x);
             }
-            // ambiguous points sitting on the window boundary: choose by continuity
+            // 3. ambiguous points sitting on the window boundary: choose by continuity
             for pass in 0..2 {
                 for i in 0..n {
                     let k = pts[i].edge;
@@ -701,12 +734,9 @@ fn resolve_periodic(ctx: &FaceCtx, loops: &mut [(Vec<LPt>, Vec<(u64, bool)>, boo
                         continue;
                     }
                     let x = get(pts[i].uv);
-                    let near_lo = (x - s0).abs() < 1e-7 * per;
-                    let near_hi = (x - s0 - per).abs() < 1e-7 * per;
-                    if !(near_lo || near_hi) {
+                    if !(on_lo(x) || on_hi(x)) {
                         continue;
                     }
-                    // look at neighbours (prefer previous on pass 0, next on pass 1)
                     let mut best = None;
                     for step in 1..n {
                         let j = if pass == 0 { (i + n - step) % n } else { (i + step) % n };
@@ -714,9 +744,7 @@ fn resolve_periodic(ctx: &FaceCtx, loops: &mut [(Vec<LPt>, Vec<(u64, bool)>, boo
                             continue;
                         }
                         let y = get(pts[j].uv);
-                        let jn_lo = (y - s0).abs() < 1e-7 * per;
-                        let jn_hi = (y - s0 - per).abs() < 1e-7 * per;
-                        if jn_lo || jn_hi {
+                        if on_lo(y) || on_hi(y) {
                             let kj = pts[j].edge;
                             let pj = kj < side.len() && side[kj].is_some();
                             if !pj {
@@ -733,7 +761,6 @@ fn resolve_periodic(ctx: &FaceCtx, loops: &mut [(Vec<LPt>, Vec<(u64, bool)>, boo
                 }
             }
         }
-        // sanity: outer loop orientation; if inverted, flip seam sides and redo
         return;
     }
     // no seam: continuity unwrapping. The free parameter may jump arbitrarily across a pole,

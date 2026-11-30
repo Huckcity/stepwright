@@ -78,7 +78,13 @@ def main():
                     seen.Add(f)
                     g = GProp_GProps(); BRepGProp.SurfaceProperties_s(f, g); free_area += g.Mass(); free_faces += 1
                 ex.Next()
+            from OCP.TopoDS import TopoDS_Compound
+            from OCP.BRep import BRep_Builder
+            comp = TopoDS_Compound(); bb = BRep_Builder(); bb.MakeCompound(comp)
+            ex = TopExp_Explorer(shape, TopAbs_FACE)
+            while ex.More(): bb.Add(comp, ex.Current()); ex.Next()
             rec.update({
+                "face_bbox": bbox(comp),
                 "solids": solids,
                 "n_solids": len(solids),
                 "volume": sum(s["volume"] for s in solids),

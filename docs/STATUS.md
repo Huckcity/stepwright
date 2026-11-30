@@ -31,7 +31,7 @@ Corpus (not redistributed): KiCad packages3D library (7,256 STEP), NIST MBE PMI 
 
 ## Numbers
 
-See README "Results" (generated from `bench/runs/final*` with the release binary).
+Final run (commit 74d4ff0): 7,505 / 7,610 files clean (98.6 %); KiCad 7,199 / 7,256 (99.2 %), NIST 34 / 38, synthetic STEP 145 / 162, synthetic IGES 127 / 154. Head-to-head vs OpenCascade: README. Regenerate tables with `bench/report.py bench/runs/final`.
 
 ## Known gaps / next steps
 

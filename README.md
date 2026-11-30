@@ -12,7 +12,7 @@ One library, five ways to use it:
 |---|---|
 | **Command line** | `stepwright part.step -o part.stl`: static binaries for Linux, macOS, Windows |
 | **Browser** | drag-and-drop viewer and converter, WebAssembly (700 KB), files never leave your machine: <https://huckcity.github.io/stepwright/> |
-| **Python** | `pip install stepwright` → `stepwright.convert("a.step", "a.3mf")` |
+| **Python** | wheel → `stepwright.convert("a.step", "a.3mf")` |
 | **Blender** | extension for Blender 4.2+: *File → Import → STEP / IGES*, with assembly hierarchy, instancing and colours |
 | **Rust** | `stepwright::read(&bytes)` → B-rep model → `tessellate` → exporters |
 
@@ -21,16 +21,42 @@ the reference open-source CAD kernel, computing exact B-rep properties of the sa
 
 ## Results
 
-RESULTS_TABLE
+| corpus | files | clean (all 8 checks) | faces tessellated | watertight | deviation ≤ 2 tol | coverage ≤ 2.25 tol | median \|ΔV\| | triangles | read + mesh |
+|---|---|---|---|---|---|---|---|---|---|
+| KiCad 3D library | 7256 | **7199 (99.2 %)** | 100.00 % | 7209 | 7248 | 7244 | 2.5e-04 | 28.6 M | 413 s |
+| NIST (CATIA/NX/Creo/SolidWorks) | 38 | **34 (89.5 %)** | 100.00 % | 37 | 37 | 35 | 6.8e-04 | 0.5 M | 3 s |
+| Synthetic STEP | 162 | **145 (89.5 %)** | 100.00 % | 159 | 150 | 151 | 1.3e-03 | 1.1 M | 22 s |
+| Synthetic IGES | 154 | **127 (82.5 %)** | 99.57 % | 149 | 135 | 137 | 1.0e-03 | 1.6 M | 26 s |
+| **all** | 7610 | **7505 (98.6 %)** | 100.00 % | | | | | 31.8 M | 463 s |
+
+Failed checks across all files: watertight 56, coverage 43, deviation 40, area 8, bbox 7, faces 6, volume 5
+
+All 7,610 files judged with the v0.1.0 release binary in one run; "clean" means a file passed every one of the eight checks below. Read + mesh is wall time with all cores (median file: a few milliseconds).
 
 ### Head-to-head with OpenCascade
 
-INCUMBENT_TABLE
+958 files (NIST, the 605-file KiCad sample, synthetic STEP and IGES), each tool single-threaded, same machine,
+chordal tolerance T = 0.05 % of the model size, angular tolerance 0.5 rad. Errors are against the exact B-rep values.
+
+| | read | tessellate | read + tessellate | triangles | median \|ΔV\| | median \|ΔA\| |
+|---|---|---|---|---|---|---|
+| OpenCascade 8.0 (STEPControl_Reader + BRepMesh), tol T | 139 s | 77 s | **217 s** | 5.09 M | 1.1e-04 | 2.4e-04 |
+| Stepwright, tol T | 7.7 s | 44 s | **51 s** | 5.51 M | 3.2e-04 | 5.0e-04 |
+| Stepwright, tol 0.4 T (similar accuracy) | 7.9 s | 104 s | **112 s** | 11.05 M | 1.5e-04 | 2.7e-04 |
+
+* **Reading is about 18× faster** (Part 21 parsing and B-rep construction), which dominates on large files.
+* At the same requested tolerance Stepwright meshes 1.8× faster and finishes end to end about 4× faster,
+  but OpenCascade's meshes are about 2.5× more accurate: it samples more densely than the tolerance it is
+  given, while Stepwright places points at the tolerance.
+* At similar accuracy (Stepwright at 0.4 T) Stepwright is still about 2× faster end to end, but uses about
+  2× the triangles: OpenCascade's triangle placement is more economical. Closing that gap is the main
+  open engineering item.
+* Size: the Stepwright WebAssembly module is 0.7 MB (0.24 MB gzipped); the stripped CLI is 1.3 MB.
 
 ## Install
 
-**CLI**: download a binary from [Releases](https://github.com/Huckcity/stepwright/releases), or
-`cargo install stepwright`.
+**CLI**: download a binary from [Releases](https://github.com/Huckcity/stepwright/releases)
+(Linux x86-64/aarch64 static, macOS arm64/x86-64, Windows), or build with `cargo build --release`.
 
 ```
 stepwright part.step -o part.stl                  # mesh at 0.1 % of model size
@@ -43,7 +69,8 @@ stepwright part.igs --info                        # summary, warnings
 Options: `--tol <mm>`, `--rel <fraction>` (default 0.001), `--angle <deg>`, `--ascii` (STL),
 `--zup` / `--mm` (GLB axes/units; default glTF Y-up metres).
 
-**Python** (abi3 wheels for CPython ≥ 3.9 on Linux, macOS, Windows):
+**Python**: abi3 wheels for CPython ≥ 3.9 on Linux, macOS and Windows are attached to each release
+(`pip install stepwright-0.1.0-*.whl`):
 
 ```python
 import stepwright
@@ -118,7 +145,24 @@ Reproduce: `bench/.venv/bin/python bench/judge/judge.py --bin target/release/ste
 
 ## Limitations
 
-LIMITATIONS
+Of 7,610 judged files, 105 fail at least one check (all files are read; 7 of 2.6 million faces fail to tessellate). The causes found:
+
+* **Self-overlapping sliver faces** in a few vendor models (e.g. Coilcraft inductors), where a face's two boundary curves
+  nearly coincide and cross: the face triangulation leaks.
+* **Closed periodic B-spline extrusions**: refinement converges slowly near the seam, leaving deviations of 2–20× the tolerance
+  on some synthetic parts.
+* **IGES trimmed faces on surfaces of revolution (120)**: Stepwright inverts 3D trimming curves instead of using the IGES
+  parameter-space curves, and occasionally picks the wrong side of a closed surface.
+* **Loop orientation**: a sphere face whose only loop violates the ISO loop-orientation convention (one NIST AP203 file)
+  becomes the opposite cap. OpenCascade repairs such faces heuristically; Stepwright follows the standard.
+* **Triangle economy**: see the head-to-head; meshes are within tolerance but larger than OpenCascade's at equal accuracy.
+* Not implemented: AP242 PMI and annotation display, IGES 114 bicubic patches and 308/408 subfigure instancing,
+  STEP writing.
+
+The judge itself had to work around OpenCascade in places, all documented in `bench/judge/judge.py`: some reference
+solids come back inside-out (negative volume), its "optimal" NURBS bounding boxes can be loose, and its point
+classification and own meshes are occasionally wrong on odd faces. Each case is cross-checked against a second
+OpenCascade computation rather than trusted to Stepwright.
 
 ## License
 

@@ -295,6 +295,8 @@ pub enum Surface {
     Extrusion { c: Curve, dir: V3 },
     /// basis + d * n
     Offset { basis: Arc<Surface>, d: f64 },
+    /// (1-v) a(lerp(ra, u)) + v b(lerp(rb, u)), u, v in [0, 1] (IGES ruled surface)
+    Ruled { a: Curve, b: Curve, ra: (f64, f64), rb: (f64, f64) },
 }
 
 #[inline]
@@ -325,6 +327,11 @@ impl Surface {
                 *o + rodrigues(w, *axis, u.cos(), u.sin())
             }
             Surface::Extrusion { c, dir } => c.eval(u) + *dir * v,
+            Surface::Ruled { a, b, ra, rb } => {
+                let pa = a.eval(ra.0 + (ra.1 - ra.0) * u);
+                let pb = b.eval(rb.0 + (rb.1 - rb.0) * u);
+                pa * (1.0 - v) + pb * v
+            }
             Surface::Offset { basis, d } => {
                 let (p, su, sv) = basis.eval_d1(u, v);
                 let n = su.cross(sv);
@@ -384,6 +391,11 @@ impl Surface {
                 let (q, dq, _) = c.eval_d(u);
                 (q + *dir * v, dq, *dir)
             }
+            Surface::Ruled { a, b, ra, rb } => {
+                let (pa, da, _) = a.eval_d(ra.0 + (ra.1 - ra.0) * u);
+                let (pb, db, _) = b.eval_d(rb.0 + (rb.1 - rb.0) * u);
+                (pa * (1.0 - v) + pb * v, da * ((ra.1 - ra.0) * (1.0 - v)) + db * ((rb.1 - rb.0) * v), pb - pa)
+            }
             Surface::Offset { .. } => {
                 let p = self.eval(u, v);
                 let h = 1e-6;
@@ -421,6 +433,18 @@ impl Surface {
             Surface::Extrusion { c, .. } => c.period(),
             Surface::Offset { basis, .. } => basis.period_u(),
             Surface::Plane { .. } => None,
+            Surface::Ruled { a, b, ra, rb } => {
+                let pa = a.eval(ra.0);
+                let pa1 = a.eval(ra.1);
+                let pb = b.eval(rb.0);
+                let pb1 = b.eval(rb.1);
+                let size = pa.dist(pb).max(pa.dist(pa1)).max(1e-9);
+                if pa.dist(pa1) < 1e-9 * size && pb.dist(pb1) < 1e-9 * size {
+                    Some(1.0)
+                } else {
+                    None
+                }
+            }
         }
     }
     pub fn period_v(&self) -> Option<f64> {
@@ -455,6 +479,7 @@ impl Surface {
                 (a, b, -inf, inf)
             }
             Surface::Offset { basis, .. } => basis.domain(),
+            Surface::Ruled { .. } => (0.0, 1.0, 0.0, 1.0),
         }
     }
 
@@ -605,6 +630,17 @@ impl Surface {
                 cands.sort_by(|x, y| x.0.total_cmp(&y.0));
                 cands.iter().take(4).map(|c| c.1).collect()
             }
+            Surface::Ruled { .. } => {
+                let mut cands: Vec<(f64, V2)> = Vec::new();
+                for i in 0..=32 {
+                    for j in 0..=8 {
+                        let uv = v2(i as f64 / 32.0, j as f64 / 8.0);
+                        cands.push((self.eval(uv.u, uv.v).dist(p), uv));
+                    }
+                }
+                cands.sort_by(|x, y| x.0.total_cmp(&y.0));
+                cands.iter().take(3).map(|c| c.1).collect()
+            }
             _ => vec![v2(0.0, 0.0)],
         }
     }
@@ -674,7 +710,7 @@ impl Surface {
             Surface::Sphere { .. } if of_v => vec![-PI / 2.0, PI / 2.0],
             Surface::Cone { r, tan_a, .. } if of_v && tan_a.abs() > 1e-12 => vec![-r / tan_a],
             Surface::Offset { basis, .. } => basis.singular_params(of_v),
-            Surface::BSpline(_) | Surface::Revolution { .. } | Surface::Extrusion { .. } => {
+            Surface::BSpline(_) | Surface::Revolution { .. } | Surface::Extrusion { .. } | Surface::Ruled { .. } => {
                 let (u0, u1, v0, v1) = self.domain();
                 let (a, b, c, d) = if of_v { (v0, v1, u0, u1) } else { (u0, u1, v0, v1) };
                 if !(a.is_finite() && b.is_finite()) {
@@ -717,6 +753,7 @@ impl Surface {
             Surface::Revolution { .. } => "revolution",
             Surface::Extrusion { .. } => "extrusion",
             Surface::Offset { .. } => "offset",
+            Surface::Ruled { .. } => "ruled",
         }
     }
 }
@@ -818,6 +855,66 @@ mod tests {
             let p = s.eval(u, v);
             let uv = s.invert(p, None);
             assert!(s.eval(uv.u, uv.v).dist(p) < 1e-8, "{u} {v} -> {uv:?}");
+        }
+    }
+}
+
+fn xf_frame(x: &Xform, f: &Frame) -> Frame {
+    let o = x.point(f.o);
+    let z = x.vector(f.z);
+    let xd = x.vector(f.x);
+    Frame::new(o, Some(z), Some(xd))
+}
+
+impl Curve {
+    /// Apply an affine transform (rigid motions and uniform scale are exact).
+    pub fn transformed(&self, x: &Xform) -> Curve {
+        let s = x.det3().abs().cbrt();
+        match self {
+            Curve::Line { p, d } => Curve::Line { p: x.point(*p), d: x.vector(*d) },
+            Curve::Circle { f, r } => Curve::Circle { f: xf_frame(x, f), r: r * s },
+            Curve::Ellipse { f, a, b } => Curve::Ellipse { f: xf_frame(x, f), a: a * s, b: b * s },
+            Curve::Hyperbola { f, a, b } => Curve::Hyperbola { f: xf_frame(x, f), a: a * s, b: b * s },
+            Curve::Parabola { f, focal } => Curve::Parabola { f: xf_frame(x, f), focal: focal * s },
+            Curve::BSpline(b) => {
+                let mut nb = (**b).clone();
+                for c in nb.cw.iter_mut() {
+                    let w = c[3];
+                    let p = x.point(v3(c[0], c[1], c[2]) / w);
+                    *c = [p.x * w, p.y * w, p.z * w, w];
+                }
+                Curve::BSpline(Arc::new(nb))
+            }
+            Curve::Polyline(p) => Curve::Polyline(Arc::new(p.iter().map(|q| x.point(*q)).collect())),
+            Curve::Composite(segs) => Curve::Composite(Arc::new(segs.iter().map(|(c, a, b)| (c.transformed(x), *a, *b)).collect())),
+            Curve::OnSurface { s: srf, c } => Curve::OnSurface { s: Arc::new(srf.transformed(x)), c: c.clone() },
+            Curve::Offset3d { basis, dist, refdir } => Curve::Offset3d { basis: Box::new(basis.transformed(x)), dist: dist * s, refdir: x.vector(*refdir).normalized() },
+        }
+    }
+}
+
+impl Surface {
+    pub fn transformed(&self, x: &Xform) -> Surface {
+        let s = x.det3().abs().cbrt();
+        match self {
+            Surface::Plane { f } => Surface::Plane { f: xf_frame(x, f) },
+            Surface::Cylinder { f, r } => Surface::Cylinder { f: xf_frame(x, f), r: r * s },
+            Surface::Cone { f, r, tan_a } => Surface::Cone { f: xf_frame(x, f), r: r * s, tan_a: *tan_a },
+            Surface::Sphere { f, r } => Surface::Sphere { f: xf_frame(x, f), r: r * s },
+            Surface::Torus { f, major, minor } => Surface::Torus { f: xf_frame(x, f), major: major * s, minor: minor * s },
+            Surface::BSpline(b) => {
+                let mut nb = (**b).clone();
+                for c in nb.cw.iter_mut() {
+                    let w = c[3];
+                    let p = x.point(v3(c[0], c[1], c[2]) / w);
+                    *c = [p.x * w, p.y * w, p.z * w, w];
+                }
+                Surface::BSpline(Arc::new(nb))
+            }
+            Surface::Revolution { c, o, axis } => Surface::Revolution { c: c.transformed(x), o: x.point(*o), axis: x.vector(*axis).normalized() },
+            Surface::Extrusion { c, dir } => Surface::Extrusion { c: c.transformed(x), dir: x.vector(*dir) },
+            Surface::Offset { basis, d } => Surface::Offset { basis: Arc::new(basis.transformed(x)), d: d * s },
+            Surface::Ruled { a, b, ra, rb } => Surface::Ruled { a: a.transformed(x), b: b.transformed(x), ra: *ra, rb: *rb },
         }
     }
 }

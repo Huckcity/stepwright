@@ -136,7 +136,10 @@ fn main() {
         let mut s = String::from("{\n");
         s += &format!("\"file\": {:?},\n\"read_s\": {t_read:.4},\n\"tess_s\": {t_tess:.4},\n\"tolerance\": {},\n\"tolerance_mm\": {},\n\"faces\": {},\n\"failed_faces\": {failed},\n\"triangles\": {tris},\n\"instances\": [\n", input, tess.tolerance, tess.tolerance * stepwright::native_to_mm(&model), model.faces.len());
         for (k, inst) in insts.iter().enumerate() {
-            let st = stats::measure(&tess.meshes[inst.body].mesh, &inst.xform);
+            let mut st = stats::measure(&tess.meshes[inst.body].mesh, &inst.xform);
+            if st.bbox.is_empty() {
+                st.bbox = stepwright::math::Aabb { min: stepwright::math::V3::ZERO, max: stepwright::math::V3::ZERO };
+            }
             let b = &model.bodies[inst.body];
             let kind = match b.kind {
                 stepwright::model::BodyKind::Solid => "solid",

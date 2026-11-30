@@ -84,7 +84,7 @@ pub fn model_scale(model: &Model) -> f64 {
     // faces bounded only by vertex loops (full spheres, closed B-spline bodies): sample the
     // surface over its domain
     for f in &model.faces {
-        if f.loops.iter().any(|l| !matches!(l.bound, Bound::Vertex(_))) {
+        if f.loops.iter().any(|l| matches!(l.bound, Bound::Edges(_) | Bound::Poly(_))) {
             continue;
         }
         if let Some(sf) = &f.surface {
@@ -358,7 +358,7 @@ fn face_loops(face: &Face, edges: &HashMap<u64, Arc<EdgePoly>>) -> Vec<(Vec<LPt>
                 }
                 out.push((pts, vec![], l.outer));
             }
-            Bound::Vertex(_) => {}
+            Bound::Vertex(_) | Bound::Uv(_) => {}
         }
     }
     out
@@ -1246,7 +1246,44 @@ pub fn tessellate_face(face: &Face, flip: bool, edges: &HashMap<u64, Arc<EdgePol
         same_sense: face.same_sense,
         debug: std::env::var("STEPWRIGHT_DEBUG_FACE").ok().and_then(|v| v.parse::<u64>().ok()) == Some(face.id),
     };
-    let rings: Vec<Vec<(V2, V3)>> = if loops.is_empty() {
+    let uv_loops: Vec<&Vec<(Curve, f64, f64)>> = face.loops.iter().filter_map(|l| if let Bound::Uv(v) = &l.bound { Some(v) } else { None }).collect();
+    let rings: Vec<Vec<(V2, V3)>> = if !uv_loops.is_empty() {
+        // parameter-space trimming loops: sample through the surface, no inversion needed
+        let sa = Arc::new(s.clone());
+        let mut rings = vec![];
+        for segs in uv_loops {
+            let mut ring: Vec<(V2, V3)> = vec![];
+            for (c2, t0, t1) in segs.iter() {
+                let on = Curve::OnSurface { s: sa.clone(), c: Box::new(c2.clone()) };
+                let ts = sample_params(&on, *t0, *t1, opt_tol, opt_ang);
+                for (k, &t) in ts.iter().enumerate() {
+                    if k == 0 && !ring.is_empty() {
+                        continue;
+                    }
+                    let q = c2.eval(t);
+                    let uv = v2(q.x, q.y);
+                    ring.push((uv, s.eval(uv.u, uv.v)));
+                }
+            }
+            if ring.len() > 1 && ring.first().unwrap().0.dist(ring.last().unwrap().0) < 1e-12 {
+                ring.pop();
+            }
+            if ring.len() >= 3 {
+                rings.push(ring);
+            }
+        }
+        // points of a degenerate (pole) row map to one 3D point: share it exactly
+        for r in rings.iter_mut() {
+            let n = r.len();
+            for i in 0..n {
+                let j = (i + 1) % n;
+                if r[i].1.dist(r[j].1) < 1e-9 * ctx.scale {
+                    r[j].1 = r[i].1;
+                }
+            }
+        }
+        rings
+    } else if loops.is_empty() {
         // unbounded face (e.g. full sphere with a vertex loop): the whole domain
         let (u0, u1, v0, v1) = s.domain();
         let (u0, u1) = if u0.is_finite() { (u0, u1) } else { (0.0, ctx.pu.unwrap_or(1.0)) };
@@ -1741,29 +1778,110 @@ pub fn tessellate_model(model: &Model, opts: &TessOptions) -> (Vec<BodyMesh>, f6
     let mut out = Vec::with_capacity(model.bodies.len());
     for b in &model.bodies {
         let mut bm = BodyMesh::default();
+        let mut parts: Vec<Mesh> = Vec::with_capacity(b.faces.len());
         for &(fi, ori) in &b.faces {
             match &face_meshes[fi] {
                 Ok(m) => {
-                    if ori {
-                        let mut m2 = m.clone();
-                        if !model.faces[fi].same_sense {
-                            flip_mesh(&mut m2);
-                        }
-                        bm.mesh.append(&m2);
-                    } else {
-                        let mut m2 = m.clone();
-                        if model.faces[fi].same_sense {
-                            flip_mesh(&mut m2);
-                        }
-                        bm.mesh.append(&m2);
+                    let mut m2 = m.clone();
+                    if ori != model.faces[fi].same_sense {
+                        flip_mesh(&mut m2);
                     }
+                    parts.push(m2);
                 }
                 Err(e) => bm.failed_faces.push((model.faces[fi].id, e.clone())),
             }
         }
+        if b.kind == BodyKind::Solid {
+            orient_solid(&mut parts);
+        }
+        for m in &parts {
+            bm.mesh.append(m);
+        }
         out.push(bm);
     }
     (out, tol)
+}
+
+/// Make the faces of a solid consistently oriented (each shared edge used in opposite
+/// directions by its two faces) and outward (positive volume). File orientation flags are not
+/// always reliable; the topology and the enclosed volume are.
+fn orient_solid(parts: &mut [Mesh]) {
+    let key = |p: V3| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+    // boundary edges of each face mesh (used once inside the face)
+    let mut users: HashMap<([u64; 3], [u64; 3]), Vec<(usize, bool)>> = HashMap::new();
+    for (fi, m) in parts.iter().enumerate() {
+        let mut cnt: HashMap<([u64; 3], [u64; 3]), (i32, bool)> = HashMap::new();
+        for t in &m.indices {
+            for k in 0..3 {
+                let a = key(m.positions[t[k] as usize]);
+                let b = key(m.positions[t[(k + 1) % 3] as usize]);
+                if a == b {
+                    continue;
+                }
+                let (lo, hi, fwd) = if a < b { (a, b, true) } else { (b, a, false) };
+                let e = cnt.entry((lo, hi)).or_insert((0, fwd));
+                e.0 += 1;
+                e.1 = fwd;
+            }
+        }
+        for (k, (c, fwd)) in cnt {
+            if c == 1 {
+                users.entry(k).or_default().push((fi, fwd));
+            }
+        }
+    }
+    let n = parts.len();
+    let mut adj: Vec<Vec<(usize, bool)>> = vec![vec![]; n]; // (other face, same direction?)
+    for (_, us) in users.iter() {
+        if us.len() == 2 && us[0].0 != us[1].0 {
+            let same = us[0].1 == us[1].1;
+            adj[us[0].0].push((us[1].0, same));
+            adj[us[1].0].push((us[0].0, same));
+        }
+    }
+    let mut orient = vec![0i8; n];
+    for seed in 0..n {
+        if orient[seed] != 0 {
+            continue;
+        }
+        // within each component, keep the orientation of the majority of faces
+        let mut comp = vec![seed];
+        orient[seed] = 1;
+        let mut q = std::collections::VecDeque::from([seed]);
+        while let Some(f) = q.pop_front() {
+            for &(g, same) in &adj[f] {
+                if orient[g] == 0 {
+                    orient[g] = if same { -orient[f] } else { orient[f] };
+                    comp.push(g);
+                    q.push_back(g);
+                }
+            }
+        }
+        let flips = comp.iter().filter(|&&f| orient[f] < 0).count();
+        if flips * 2 > comp.len() {
+            for &f in &comp {
+                orient[f] = -orient[f];
+            }
+        }
+    }
+    for (f, m) in parts.iter_mut().enumerate() {
+        if orient[f] < 0 {
+            flip_mesh(m);
+        }
+    }
+    // outward: positive enclosed volume
+    let mut vol = 0.0;
+    for m in parts.iter() {
+        for t in &m.indices {
+            let (a, b, c) = (m.positions[t[0] as usize], m.positions[t[1] as usize], m.positions[t[2] as usize]);
+            vol += a.dot(b.cross(c));
+        }
+    }
+    if vol < 0.0 {
+        for m in parts.iter_mut() {
+            flip_mesh(m);
+        }
+    }
 }
 
 fn flip_mesh(m: &mut Mesh) {

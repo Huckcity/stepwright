@@ -21,6 +21,9 @@ pub enum Bound {
     Edges(Vec<(u64, bool)>),
     Vertex(V3),
     Poly(Vec<V3>),
+    /// A trimming loop given directly in the surface's parameter space (x = u, y = v):
+    /// segments (2D curve, t0, t1).
+    Uv(Vec<(Curve, f64, f64)>),
 }
 
 #[derive(Clone, Debug)]

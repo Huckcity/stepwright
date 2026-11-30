@@ -10,10 +10,12 @@ pub struct MeshStats {
     pub volume: f64,
     pub area: f64,
     pub bbox: Aabb,
-    /// Edges used by exactly one triangle (holes).
+    /// Edges used in one direction only (holes).
     pub boundary_edges: usize,
-    /// Edges used by more than two triangles, or twice in the same direction.
+    /// Edges used unequally in the two directions (orientation conflicts).
     pub bad_edges: usize,
+    /// Closed edges shared by more than two triangles (non-manifold but watertight).
+    pub nonmanifold_edges: usize,
 }
 
 impl MeshStats {
@@ -78,10 +80,14 @@ pub fn measure(m: &Mesh, xf: &Xform) -> MeshStats {
         }
     }
     for (_, (f, r)) in edges {
-        match (f, r) {
-            (1, 1) => {}
-            (1, 0) | (0, 1) => st.boundary_edges += 1,
-            _ => st.bad_edges += 1,
+        if f == r {
+            if f > 1 {
+                st.nonmanifold_edges += 1;
+            }
+        } else if f == 0 || r == 0 {
+            st.boundary_edges += 1;
+        } else {
+            st.bad_edges += 1;
         }
     }
     st

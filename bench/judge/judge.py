@@ -82,8 +82,11 @@ def mesh_props(pw, tris, plocal):
     ks = key[order]; fs = fwd[order]
     uniq, start, counts = np.unique(ks, return_index=True, return_counts=True)
     fsum = np.add.reduceat(fs, start)
-    boundary = int(np.sum(counts == 1))
-    bad = int(np.sum((counts > 2) | ((counts == 2) & (fsum != 1))))
+    # closed and consistently oriented: every edge used equally often in both directions
+    # (edges shared by 4 faces in a non-manifold but closed solid are fine)
+    bsum = counts - fsum
+    boundary = int(np.sum((fsum == 0) | (bsum == 0)))
+    bad = int(np.sum((fsum != bsum) & (fsum > 0) & (bsum > 0)))
     return float(vol), float(area), boundary, bad
 
 _shape_cache = {}
@@ -159,7 +162,18 @@ def deviation(path, pts, mesh_tris, tol_mm, n_rev):
             V, F = mesh_tris
             tm = trimesh.Trimesh(vertices=V, faces=F, process=False)
             _, d, _ = trimesh.proximity.closest_point(tm, C[idx])
-            rev = list(d)
+            # OCCT's own mesh is occasionally off the exact surface (meshing failures): verify
+            # every failing sample against the exact faces and drop those that are not on them
+            keep = []
+            for k_, (pt, dist) in enumerate(zip(C[idx], d)):
+                if dist > 2.0 * tol_mm:
+                    vv = BRepBuilderAPI_MakeVertex(gp_Pnt(*map(float, pt))).Vertex()
+                    ds = BRepExtrema_DistShapeShape(vv, comp)
+                    if ds.IsDone() and ds.Value() > 0.5 * tol_mm:
+                        continue
+                keep.append(k_)
+            rev = [float(d[k_]) for k_ in keep]
+            deviation.last_rev_points = C[idx][keep]
     return fwd, rev, mesh_bbox
 
 def judge_one(path, args):

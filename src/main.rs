@@ -9,6 +9,8 @@ USAGE:
 
 OPTIONS:
     -o, --output <file>   Output file: .glb, .stl, .obj, .ply or .3mf (default: none)
+    --out-dir <dir>       Batch mode: convert every input into <dir>/<name>.<format>
+    --format <ext>        Output format for batch mode (default stl)
     --tol <mm>            Absolute chordal tolerance in millimetres
     --rel <fraction>      Chordal tolerance relative to model size (default 0.001)
     --angle <degrees>     Angular tolerance (default 28.6)
@@ -32,7 +34,9 @@ fn main() {
         println!("stepwright {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    let mut input = None;
+    let mut inputs: Vec<String> = vec![];
+    let mut out_dir: Option<String> = None;
+    let mut format = String::from("stl");
     let mut output: Option<String> = None;
     let mut report: Option<String> = None;
     let mut opts = TessOptions::default();
@@ -58,6 +62,8 @@ fn main() {
                     .unwrap_or(opts.angular)
             }
             "--report" => report = Some(next(&mut i)),
+            "--out-dir" => out_dir = Some(next(&mut i)),
+            "--format" => format = next(&mut i).trim_start_matches('.').to_ascii_lowercase(),
             "--ascii" => ascii = true,
             "--zup" => zup = true,
             "--mm" => mm = true,
@@ -67,23 +73,93 @@ fn main() {
                 eprintln!("unknown option {a}\n\n{USAGE}");
                 std::process::exit(2);
             }
-            a => input = Some(a.to_string()),
+            a => inputs.push(a.to_string()),
         }
         i += 1;
     }
-    let input = input.unwrap_or_else(|| {
+    if inputs.is_empty() {
         eprintln!("no input file\n\n{USAGE}");
-        std::process::exit(2)
-    });
+        std::process::exit(2);
+    }
+    let flags = Flags {
+        ascii,
+        zup,
+        mm,
+        info,
+        quiet,
+    };
+    if inputs.len() > 1 || out_dir.is_some() {
+        let dir = out_dir.unwrap_or_else(|| ".".into());
+        let _ = std::fs::create_dir_all(&dir);
+        let mut failed = 0;
+        for inp in &inputs {
+            let stem = std::path::Path::new(inp)
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "out".into());
+            let out = format!("{dir}/{stem}.{format}");
+            if !run_one(inp, Some(&out), None, &opts, tol_mm, flags) {
+                failed += 1;
+            }
+        }
+        if failed > 0 {
+            eprintln!("{failed} of {} files failed", inputs.len());
+            std::process::exit(1);
+        }
+        return;
+    }
+    if !run_one(
+        &inputs[0],
+        output.as_deref(),
+        report.as_deref(),
+        &opts,
+        tol_mm,
+        flags,
+    ) {
+        std::process::exit(1);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Flags {
+    ascii: bool,
+    zup: bool,
+    mm: bool,
+    info: bool,
+    quiet: bool,
+}
+
+fn run_one(
+    input: &str,
+    output: Option<&str>,
+    report: Option<&str>,
+    opts: &TessOptions,
+    tol_mm: Option<f64>,
+    flags: Flags,
+) -> bool {
+    let Flags {
+        ascii,
+        zup,
+        mm,
+        info,
+        quiet,
+    } = flags;
+    let mut opts = opts.clone();
     let t0 = Instant::now();
-    let bytes = std::fs::read(&input).unwrap_or_else(|e| {
-        eprintln!("cannot read {input}: {e}");
-        std::process::exit(1)
-    });
-    let model = stepwright::read(&bytes).unwrap_or_else(|e| {
-        eprintln!("{input}: {e}");
-        std::process::exit(1)
-    });
+    let bytes = match std::fs::read(input) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("cannot read {input}: {e}");
+            return false;
+        }
+    };
+    let model = match stepwright::read(&bytes) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("{input}: {e}");
+            return false;
+        }
+    };
     let t_read = t0.elapsed().as_secs_f64();
     if let Some(t) = tol_mm {
         opts.linear = Some(t / stepwright::native_to_mm(&model));
@@ -199,4 +275,5 @@ fn main() {
             t_tess
         );
     }
+    true
 }

@@ -929,7 +929,9 @@ impl<'a> Decoder<'a> {
     /// AP242 TESSELLATED_SOLID / TESSELLATED_SHELL made of (COMPLEX_)TRIANGULATED_FACEs.
     fn tessellated_item(&mut self, id: u64, model: &mut Model) -> Vec<usize> {
         let t = self.tname(id);
-        let Some(a) = self.args(id) else { return vec![] };
+        let Some(a) = self.args(id) else {
+            return vec![];
+        };
         let name = a.first().and_then(|v| v.as_str()).unwrap_or("").to_string();
         let mut pos: Vec<V3> = vec![];
         let mut tris: Vec<[u32; 3]> = vec![];
@@ -937,7 +939,13 @@ impl<'a> Decoder<'a> {
             let Some(fid) = item.as_ref() else { continue };
             let ft = self.tname(fid);
             let Some(fa) = self.args(fid) else { continue };
-            let Some(coords) = fa.get(1).and_then(|v| v.as_ref()).and_then(|c| self.args(c)).and_then(|c| c.get(2)).and_then(|v| v.as_list()) else {
+            let Some(coords) = fa
+                .get(1)
+                .and_then(|v| v.as_ref())
+                .and_then(|c| self.args(c))
+                .and_then(|c| c.get(2))
+                .and_then(|v| v.as_list())
+            else {
                 continue;
             };
             let pts: Vec<V3> = coords
@@ -948,15 +956,34 @@ impl<'a> Decoder<'a> {
                     v3(g(0), g(1), g(2))
                 })
                 .collect();
-            let pn: Vec<usize> = fa.get(5).and_then(|v| v.as_list()).map(|l| l.iter().filter_map(|v| v.as_i64()).map(|x| x as usize).collect()).unwrap_or_default();
+            let pn: Vec<usize> = fa
+                .get(5)
+                .and_then(|v| v.as_list())
+                .map(|l| {
+                    l.iter()
+                        .filter_map(|v| v.as_i64())
+                        .map(|x| x as usize)
+                        .collect()
+                })
+                .unwrap_or_default();
             // map face-local vertex numbers (1-based) to global positions, deduplicating
             let base = pos.len() as u32;
             let nloc = if pn.is_empty() { pts.len() } else { pn.len() };
             for k in 0..nloc {
-                let ci = if pn.is_empty() { k } else { pn[k].saturating_sub(1) };
+                let ci = if pn.is_empty() {
+                    k
+                } else {
+                    pn[k].saturating_sub(1)
+                };
                 pos.push(pts.get(ci).copied().unwrap_or(V3::ZERO));
             }
-            let vid = |k: i64| -> Option<u32> { if k >= 1 && (k as usize) <= nloc { Some(base + k as u32 - 1) } else { None } };
+            let vid = |k: i64| -> Option<u32> {
+                if k >= 1 && (k as usize) <= nloc {
+                    Some(base + k as u32 - 1)
+                } else {
+                    None
+                }
+            };
             let mut push = |a: Option<u32>, b: Option<u32>, c: Option<u32>| {
                 if let (Some(a), Some(b), Some(c)) = (a, b, c) {
                     if a != b && b != c && a != c {
@@ -964,7 +991,11 @@ impl<'a> Decoder<'a> {
                     }
                 }
             };
-            let ints = |v: &Value| -> Vec<i64> { v.as_list().map(|l| l.iter().filter_map(|x| x.as_i64()).collect()).unwrap_or_default() };
+            let ints = |v: &Value| -> Vec<i64> {
+                v.as_list()
+                    .map(|l| l.iter().filter_map(|x| x.as_i64()).collect())
+                    .unwrap_or_default()
+            };
             if ft == "TRIANGULATED_FACE" {
                 for tri in fa.get(6).and_then(|v| v.as_list()).unwrap_or(&[]) {
                     let q = ints(tri);
@@ -997,8 +1028,18 @@ impl<'a> Decoder<'a> {
             return vec![];
         }
         let bi = model.bodies.len();
-        let kind = if t == "TESSELLATED_SOLID" { BodyKind::Solid } else { BodyKind::Shell };
-        model.bodies.push(Body { id, name, kind, faces: vec![], color: None });
+        let kind = if t == "TESSELLATED_SOLID" {
+            BodyKind::Solid
+        } else {
+            BodyKind::Shell
+        };
+        model.bodies.push(Body {
+            id,
+            name,
+            kind,
+            faces: vec![],
+            color: None,
+        });
         model.pretessellated.insert(bi, (pos, tris));
         vec![bi]
     }
@@ -1548,7 +1589,11 @@ pub fn decode(f: &StepFile) -> Model {
         let mut bodies = vec![];
         let mut seen = HashSet::new();
         // tessellated items are used only when the group carries no exact B-rep
-        let has_brep = g_reps[g].iter().any(|&ri| rep_bodies[ri].iter().any(|&it| !d.tname(it).starts_with("TESSELLATED")));
+        let has_brep = g_reps[g].iter().any(|&ri| {
+            rep_bodies[ri]
+                .iter()
+                .any(|&it| !d.tname(it).starts_with("TESSELLATED"))
+        });
         for &ri in &g_reps[g] {
             for &it in &rep_bodies[ri] {
                 let tess = d.tname(it).starts_with("TESSELLATED");
@@ -1556,7 +1601,11 @@ pub fn decode(f: &StepFile) -> Model {
                     continue;
                 }
                 if seen.insert(it) {
-                    let bs = if tess { d.tessellated_item(it, &mut model) } else { d.body_item(it, &mut model, &mut fi, &mut body_cache) };
+                    let bs = if tess {
+                        d.tessellated_item(it, &mut model)
+                    } else {
+                        d.body_item(it, &mut model, &mut fi, &mut body_cache)
+                    };
                     bodies.extend(bs);
                 }
             }

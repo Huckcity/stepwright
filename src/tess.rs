@@ -74,6 +74,29 @@ pub fn model_scale(model: &Model) -> f64 {
     for e in model.edges.values() {
         bb.add(e.start);
         bb.add(e.end);
+        // closed edges (one vertex) need samples along the curve to measure their extent
+        if e.curve.is_some() && e.start.dist(e.end) < 1e-9 * (1.0 + e.start.norm()) {
+            for p in discretize_edge(e, f64::INFINITY, 0.8).pts {
+                bb.add(p);
+            }
+        }
+    }
+    // faces bounded only by vertex loops (full spheres, closed B-spline bodies): sample the
+    // surface over its domain
+    for f in &model.faces {
+        if f.loops.iter().any(|l| !matches!(l.bound, Bound::Vertex(_))) {
+            continue;
+        }
+        if let Some(sf) = &f.surface {
+            let (u0, u1, v0, v1) = sf.domain();
+            let (u0, u1) = if u0.is_finite() { (u0, u1) } else { (0.0, sf.period_u().unwrap_or(1.0)) };
+            let (v0, v1) = if v0.is_finite() { (v0, v1) } else { (0.0, sf.period_v().unwrap_or(1.0)) };
+            for i in 0..=8 {
+                for j in 0..=8 {
+                    bb.add(sf.eval(u0 + (u1 - u0) * i as f64 / 8.0, v0 + (v1 - v0) * j as f64 / 8.0));
+                }
+            }
+        }
     }
     if bb.is_empty() {
         for f in &model.faces {
@@ -98,7 +121,7 @@ pub fn discretize_edge(e: &Edge, tol: f64, ang: f64) -> EdgePoly {
     if c.is_straight() {
         return EdgePoly { pts: vec![e.start, e.end] };
     }
-    let closed = e.start.dist(e.end) <= tol * 1e-3;
+    let closed = e.start.dist(e.end) <= 1e-9 * (1.0 + e.start.norm());
     let t0 = c.invert(e.start, None);
     let mut t1 = c.invert(e.end, Some(t0));
     if let Some(per) = c.period() {
@@ -1177,7 +1200,8 @@ fn surface_steps(ctx: &FaceCtx, lo: V2, hi: V2, su: f64, sv: f64) -> (f64, f64) 
                     let d2v = (pv1 - p * 2.0 + pv0) / (dv * dv);
                     let k = |d1: V3, d2: V3| -> f64 {
                         let s2 = d1.norm2();
-                        if s2 < 1e-300 {
+                        // skip degenerate parameter lines (poles): curvature is meaningless there
+                        if s2 < 1e-300 || s2.sqrt() < 1e-3 * (su.max(sv)) {
                             return f64::INFINITY;
                         }
                         let kk = d1.cross(d2).norm() / (s2 * s2.sqrt());
@@ -1191,8 +1215,8 @@ fn surface_steps(ctx: &FaceCtx, lo: V2, hi: V2, su: f64, sv: f64) -> (f64, f64) 
                     rv = rv.min(k(d1v, d2v));
                 }
             }
-            let _ = (su, sv);
-            (step_for_radius(ru), step_for_radius(rv))
+            // never ask for steps below the tolerance itself
+            (step_for_radius(ru).max(tol), step_for_radius(rv).max(tol))
         }
     }
 }
@@ -1228,22 +1252,44 @@ pub fn tessellate_face(face: &Face, flip: bool, edges: &HashMap<u64, Arc<EdgePol
         let (u0, u1) = if u0.is_finite() { (u0, u1) } else { (0.0, ctx.pu.unwrap_or(1.0)) };
         let (v0, v1) = if v0.is_finite() { (v0, v1) } else { (0.0, ctx.pv.unwrap_or(1.0)) };
         let n = 32;
+        let pu = ctx.pu.is_some();
+        let pv = ctx.pv.is_some();
+        // rows/columns: share 3D points across periodic seams and collapse degenerate rows
+        let row = |v: f64| -> Vec<V3> {
+            let pts: Vec<V3> = (0..=n).map(|k| s.eval(u0 + (u1 - u0) * k as f64 / n as f64, v)).collect();
+            let spread = pts.iter().map(|p| p.dist(pts[0])).fold(0.0, f64::max);
+            if spread < 1e-9 * ctx.scale.max(1e-9) {
+                vec![pts[0]; n + 1]
+            } else {
+                pts
+            }
+        };
+        let bottom = row(v0);
+        let top = if pv { bottom.clone() } else { row(v1) };
+        let left: Vec<V3> = (0..=n).map(|k| if k == 0 { bottom[0] } else if k == n { top[0] } else { s.eval(u0, v0 + (v1 - v0) * k as f64 / n as f64) }).collect();
+        let right: Vec<V3> = if pu {
+            left.clone()
+        } else {
+            (0..=n).map(|k| if k == 0 { bottom[n] } else if k == n { top[n] } else { s.eval(u1, v0 + (v1 - v0) * k as f64 / n as f64) }).collect()
+        };
+        let mut bottom = bottom;
+        let mut top = top;
+        if pu {
+            bottom[n] = bottom[0];
+            top[n] = top[0];
+        }
         let mut r = vec![];
         for k in 0..n {
-            let u = u0 + (u1 - u0) * k as f64 / n as f64;
-            r.push((v2(u, v0), s.eval(u, v0)));
+            r.push((v2(u0 + (u1 - u0) * k as f64 / n as f64, v0), bottom[k]));
         }
         for k in 0..n {
-            let v = v0 + (v1 - v0) * k as f64 / n as f64;
-            r.push((v2(u1, v), s.eval(u1, v)));
+            r.push((v2(u1, v0 + (v1 - v0) * k as f64 / n as f64), right[k]));
         }
         for k in 0..n {
-            let u = u1 - (u1 - u0) * k as f64 / n as f64;
-            r.push((v2(u, v1), s.eval(u, v1)));
+            r.push((v2(u1 - (u1 - u0) * k as f64 / n as f64, v1), top[n - k]));
         }
         for k in 0..n {
-            let v = v1 - (v1 - v0) * k as f64 / n as f64;
-            r.push((v2(u0, v), s.eval(u0, v)));
+            r.push((v2(u0, v1 - (v1 - v0) * k as f64 / n as f64), left[n - k]));
         }
         vec![r]
     } else {
@@ -1254,7 +1300,8 @@ pub fn tessellate_face(face: &Face, flip: bool, edges: &HashMap<u64, Arc<EdgePol
             for (k, (pts, seq, outer)) in loops.iter().enumerate() {
                 eprintln!(" loop {k} outer {outer} edges {:?}", seq);
                 for p in pts.iter() {
-                    eprintln!("   e{} uv ({:.5},{:.5}) pole {} p ({:.4},{:.4},{:.4})", p.edge, p.uv.u, p.uv.v, p.pole, p.p.x, p.p.y, p.p.z);
+                    let res = s.eval(p.uv.u, p.uv.v).dist(p.p);
+                    eprintln!("   e{} uv ({:.5},{:.5}) pole {} p ({:.4},{:.4},{:.4}) res {:.2e}", p.edge, p.uv.u, p.uv.v, p.pole, p.p.x, p.p.y, p.p.z, res);
                 }
             }
             if let Ok(rr) = &r {
@@ -1286,7 +1333,9 @@ fn triangulate_rings(ctx: &FaceCtx, rings: &[Vec<(V2, V3)>], color: Option<[f32;
     if !(lo.u.is_finite() && lo.v.is_finite() && hi.u.is_finite() && hi.v.is_finite()) {
         return Err("non-finite parameters".into());
     }
-    // metric scaling so that Delaunay in scaled uv approximates 3D
+    // Affine metric so that Delaunay in (x, y) approximates 3D: x = l11 u + l21 v, y = l22 v
+    // with L L^T = the averaged first fundamental form [[E, F], [F, G]] (handles scale and shear).
+    let (mut e_, mut f_, mut g_) = (0.0, 0.0, 0.0);
     let (mut su, mut sv) = (0.0, 0.0);
     let mut cnt = 0.0;
     for i in 0..5 {
@@ -1294,6 +1343,9 @@ fn triangulate_rings(ctx: &FaceCtx, rings: &[Vec<(V2, V3)>], color: Option<[f32;
             let u = lo.u + (hi.u - lo.u) * (i as f64 + 0.5) / 5.0;
             let v = lo.v + (hi.v - lo.v) * (j as f64 + 0.5) / 5.0;
             let (_, a, b) = s.eval_d1(u, v);
+            e_ += a.norm2();
+            f_ += a.dot(b);
+            g_ += b.norm2();
             su += a.norm();
             sv += b.norm();
             cnt += 1.0;
@@ -1304,10 +1356,23 @@ fn triangulate_rings(ctx: &FaceCtx, rings: &[Vec<(V2, V3)>], color: Option<[f32;
     if !su.is_finite() || !sv.is_finite() {
         return Err("bad surface derivatives".into());
     }
+    let (e_, f_, g_) = (e_ / cnt, f_ / cnt, g_ / cnt);
+    let mut l11 = e_.sqrt().max(1e-12);
+    let mut l21 = f_ / l11;
+    let mut l22 = (g_ - l21 * l21).max(0.0).sqrt();
+    // fall back to plain scaling when the shear is negligible or the metric degenerate
+    if !(l22 > 1e-6 * sv) || (l21.abs() < 0.05 * sv) {
+        l11 = su;
+        l21 = 0.0;
+        l22 = sv;
+    }
     // spade rejects |x| < 2^-142; flush such values (they are numerical zeros)
     let flush = |x: f64| if x.abs() < 1e-30 { 0.0 } else { x };
-    let to_xy = |uv: V2| Point2::new(flush(uv.u * su), flush(uv.v * sv));
-    let to_uv = |p: Point2<f64>| v2(p.x / su, p.y / sv);
+    let to_xy = |uv: V2| Point2::new(flush(l11 * uv.u + l21 * uv.v), flush(l22 * uv.v));
+    let to_uv = |p: Point2<f64>| {
+        let v = p.y / l22;
+        v2((p.x - l21 * v) / l11, v)
+    };
 
     // subdivide ring segments that collapse to a single 3D point (pole lines) and build the
     // segment index
@@ -1361,7 +1426,7 @@ fn triangulate_rings(ctx: &FaceCtx, rings: &[Vec<(V2, V3)>], color: Option<[f32;
             uvs.resize(i + 1, v2(0.0, 0.0));
             isb.resize(i + 1, false);
             p3[i] = q;
-            uvs[i] = v2(xy.x / su, xy.y / sv);
+            uvs[i] = to_uv(xy);
             isb[i] = b;
         }
         Some(h)
@@ -1397,8 +1462,22 @@ fn triangulate_rings(ctx: &FaceCtx, rings: &[Vec<(V2, V3)>], color: Option<[f32;
 
     // interior grid
     let (step_u, step_v) = surface_steps(ctx, lo, hi, su, sv);
-    let w = (hi.u - lo.u) * su;
-    let h = (hi.v - lo.v) * sv;
+    // grid over the bounding box of the rings in (x, y)
+    let mut xlo = f64::INFINITY;
+    let mut xhi = f64::NEG_INFINITY;
+    let mut ylo = f64::INFINITY;
+    let mut yhi = f64::NEG_INFINITY;
+    for r in &rings2 {
+        for x in r {
+            let q = to_xy(x.0);
+            xlo = xlo.min(q.x);
+            xhi = xhi.max(q.x);
+            ylo = ylo.min(q.y);
+            yhi = yhi.max(q.y);
+        }
+    }
+    let w = xhi - xlo;
+    let h = yhi - ylo;
     let mut nu = if step_u.is_finite() { (w / step_u).ceil() as usize } else { 1 };
     let mut nv = if step_v.is_finite() { (h / step_v).ceil() as usize } else { 1 };
     let cap = (max_v / 2).max(16);
@@ -1407,9 +1486,12 @@ fn triangulate_rings(ctx: &FaceCtx, rings: &[Vec<(V2, V3)>], color: Option<[f32;
         nv = (nv * 3 / 4).max(1);
     }
     let min_step = (w / nu as f64).min(h / nv as f64).max(1e-300);
+    if ctx.debug {
+        eprintln!("grid: steps ({step_u}, {step_v}) w {w} h {h} nu {nu} nv {nv} su {su} sv {sv}");
+    }
     if nu > 1 || nv > 1 {
-        let gx: Vec<f64> = if nu > 1 { (1..nu).map(|i| lo.u * su + w * i as f64 / nu as f64).collect() } else { vec![] };
-        let gy: Vec<f64> = if nv > 1 { (1..nv).map(|j| lo.v * sv + h * j as f64 / nv as f64).collect() } else { vec![] };
+        let gx: Vec<f64> = if nu > 1 { (1..nu).map(|i| xlo + w * i as f64 / nu as f64).collect() } else { vec![] };
+        let gy: Vec<f64> = if nv > 1 { (1..nv).map(|j| ylo + h * j as f64 / nv as f64).collect() } else { vec![] };
         // with steps only in one direction, put grid lines at the middle of the other
         let xs: Vec<f64> = if gx.is_empty() { vec![] } else { gx };
         let ys: Vec<f64> = if gy.is_empty() { vec![] } else { gy };
@@ -1425,29 +1507,59 @@ fn triangulate_rings(ctx: &FaceCtx, rings: &[Vec<(V2, V3)>], color: Option<[f32;
         }
     }
 
-    // refinement: add centroids of triangles that deviate from the surface
+    // refinement: split triangles that deviate from the surface, at the worst of the centroid
+    // and the midpoints of non-boundary edges (centroids alone never shorten long edges)
     let tol = ctx.tol;
     let mut passes = 0;
     loop {
         passes += 1;
         let mut adds: Vec<Point2<f64>> = Vec::new();
+        let mut seen_edges: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
         let inside = if failed_constraints == 0 { classify_faces(&cdt) } else { vec![] };
         for f in cdt.inner_faces() {
             let vs = f.vertices();
             let ids = [vs[0].fix().index(), vs[1].fix().index(), vs[2].fix().index()];
-            let c = Point2::new(
-                (vs[0].position().x + vs[1].position().x + vs[2].position().x) / 3.0,
-                (vs[0].position().y + vs[1].position().y + vs[2].position().y) / 3.0,
-            );
+            let pos = [vs[0].position(), vs[1].position(), vs[2].position()];
+            let c = Point2::new((pos[0].x + pos[1].x + pos[2].x) / 3.0, (pos[0].y + pos[1].y + pos[2].y) / 3.0);
             let ins = if failed_constraints == 0 { inside[f.fix().index()] } else { index.inside(c.x, c.y) };
             if !ins {
                 continue;
             }
             let (a, b, cc) = (p3[ids[0]], p3[ids[1]], p3[ids[2]]);
-            let flat = (a + b + cc) / 3.0;
+            let span = a.dist(b).max(b.dist(cc)).max(cc.dist(a));
+            if span <= tol * 0.5 {
+                continue;
+            }
+            // centroid
             let uv = to_uv(c);
             let q = s.eval(uv.u, uv.v);
-            let mut bad = q.dist(flat) > tol;
+            let mut best_dev = q.dist((a + b + cc) / 3.0);
+            let mut best_pt = c;
+            let mut best_edge: Option<(usize, usize)> = None;
+            // edge midpoints (skip constraint edges: they are model edges or exact cuts)
+            let edges = f.adjacent_edges();
+            for e in edges.iter() {
+                if cdt.is_constraint_edge(e.fix().as_undirected()) {
+                    continue;
+                }
+                let (i0, i1) = (e.from().fix().index(), e.to().fix().index());
+                let m = Point2::new(0.5 * (e.from().position().x + e.to().position().x), 0.5 * (e.from().position().y + e.to().position().y));
+                let muv = to_uv(m);
+                let dev = s.eval(muv.u, muv.v).dist((p3[i0] + p3[i1]) * 0.5);
+                if dev > tol {
+                    // split every deviating edge once per pass
+                    let key = (i0.min(i1), i0.max(i1));
+                    if seen_edges.insert(key) {
+                        adds.push(m);
+                    }
+                }
+                if dev > best_dev {
+                    best_dev = dev;
+                    best_pt = m;
+                    best_edge = Some((i0.min(i1), i0.max(i1)));
+                }
+            }
+            let mut bad = best_dev > tol;
             if !bad && ctx.ang < PI {
                 // normal deviation check
                 let n_t = (b - a).cross(cc - a);
@@ -1456,18 +1568,19 @@ fn triangulate_rings(ctx: &FaceCtx, rings: &[Vec<(V2, V3)>], color: Option<[f32;
                     let cosang = n_t.normalized().dot(n_s).abs();
                     if cosang < ctx.ang.cos() {
                         bad = true;
+                        best_pt = c;
+                        best_edge = None;
                     }
                 }
             }
-            if bad {
-                // edge length guard: do not refine below a tiny size
-                let span = a.dist(b).max(b.dist(cc)).max(cc.dist(a));
-                if span > tol * 0.5 && !index.near(c.x, c.y, 1e-9 * (w + h)) {
-                    adds.push(c);
-                }
+            if bad && best_edge.is_none() && !index.near(best_pt.x, best_pt.y, 1e-9 * (w + h)) {
+                adds.push(best_pt);
             }
         }
-        if adds.is_empty() || passes > 12 || p3.len() + adds.len() > max_v {
+        if ctx.debug {
+            eprintln!("refine pass {passes}: {} vertices, {} additions", p3.len(), adds.len());
+        }
+        if adds.is_empty() || passes > 16 || p3.len() + adds.len() > max_v {
             break;
         }
         for c in adds {
@@ -1476,6 +1589,27 @@ fn triangulate_rings(ctx: &FaceCtx, rings: &[Vec<(V2, V3)>], color: Option<[f32;
         }
     }
 
+    if ctx.debug {
+        let inside = if failed_constraints == 0 { classify_faces(&cdt) } else { vec![] };
+        let mut worst = (0.0f64, Point2::new(0.0, 0.0), 0usize);
+        for f in cdt.inner_faces() {
+            if failed_constraints == 0 && !inside[f.fix().index()] {
+                continue;
+            }
+            let vs = f.vertices();
+            for e in f.adjacent_edges() {
+                let m = Point2::new(0.5 * (e.from().position().x + e.to().position().x), 0.5 * (e.from().position().y + e.to().position().y));
+                let muv = to_uv(m);
+                let dev = s.eval(muv.u, muv.v).dist((p3[e.from().fix().index()] + p3[e.to().fix().index()]) * 0.5);
+                if dev > worst.0 {
+                    worst = (dev, m, if cdt.is_constraint_edge(e.fix().as_undirected()) { 1 } else { 0 });
+                    eprintln!("  worse edge dev {dev:.4}: {:?} -> {:?}", uvs[e.from().fix().index()], uvs[e.to().fix().index()]);
+                }
+            }
+            let _ = vs;
+        }
+        eprintln!("final worst edge-midpoint deviation {:.4} at uv {:?} constraint {}", worst.0, to_uv(worst.1), worst.2);
+    }
     // emit
     let mut mesh = Mesh::default();
     let mut remap: Vec<u32> = vec![u32::MAX; p3.len()];

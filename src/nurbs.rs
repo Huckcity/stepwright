@@ -136,6 +136,8 @@ pub struct BCurve {
     /// Homogeneous control points (w*x, w*y, w*z, w).
     pub cw: Vec<[f64; 4]>,
     pub rational: bool,
+    /// Period when the curve is closed (parameters wrap into the active range).
+    pub period: Option<f64>,
 }
 
 impl BCurve {
@@ -153,13 +155,39 @@ impl BCurve {
                 [c.x * w, c.y * w, c.z * w, w]
             })
             .collect();
-        Some(BCurve { p, knots, cw, rational })
+        let mut c = BCurve { p, knots, cw, rational, period: None };
+        let (a, e) = c.range();
+        if e > a {
+            let bb = c.ctrl_points().fold(crate::math::Aabb::EMPTY, |mut bb, q| {
+                bb.add(q);
+                bb
+            });
+            if c.eval(a).dist(c.eval(e)) <= 1e-9 * (1.0 + bb.diag()) {
+                c.period = Some(e - a);
+            }
+        }
+        Some(c)
+    }
+    #[inline]
+    fn wrap(&self, t: f64) -> f64 {
+        match self.period {
+            Some(per) => {
+                let (a, e) = self.range();
+                if t < a || t > e {
+                    crate::math::wrap_into(t, a, per)
+                } else {
+                    t
+                }
+            }
+            None => t,
+        }
     }
     pub fn range(&self) -> (f64, f64) {
         (self.knots[self.p], self.knots[self.cw.len()])
     }
     /// Point and first two derivatives.
     pub fn eval_d(&self, t: f64) -> (V3, V3, V3) {
+        let t = self.wrap(t);
         let n = self.cw.len() - 1;
         let p = self.p;
         let span = find_span(n, p, t, &self.knots);
@@ -187,6 +215,7 @@ impl BCurve {
         (p0, p1, p2)
     }
     pub fn eval(&self, t: f64) -> V3 {
+        let t = self.wrap(t);
         let n = self.cw.len() - 1;
         let p = self.p;
         let span = find_span(n, p, t, &self.knots);
@@ -231,6 +260,9 @@ pub struct BSurf {
     /// Homogeneous control net, index [i*nv + j], i along u.
     pub cw: Vec<[f64; 4]>,
     pub rational: bool,
+    /// Periods of closed directions (set by the caller after construction).
+    pub per_u: Option<f64>,
+    pub per_v: Option<f64>,
 }
 
 impl BSurf {
@@ -265,7 +297,7 @@ impl BSurf {
                 cw.push([c.x * w, c.y * w, c.z * w, w]);
             }
         }
-        Some(BSurf { pu, pv, ku, kv, nu, nv, cw, rational })
+        Some(BSurf { pu, pv, ku, kv, nu, nv, cw, rational, per_u: None, per_v: None })
     }
     pub fn range_u(&self) -> (f64, f64) {
         (self.ku[self.pu], self.ku[self.nu])
@@ -274,7 +306,26 @@ impl BSurf {
         (self.kv[self.pv], self.kv[self.nv])
     }
     /// Point and first partial derivatives.
+    #[inline]
+    fn wrap_uv(&self, u: f64, v: f64) -> (f64, f64) {
+        let mut u = u;
+        let mut v = v;
+        if let Some(p) = self.per_u {
+            let (a, e) = self.range_u();
+            if u < a || u > e {
+                u = crate::math::wrap_into(u, a, p);
+            }
+        }
+        if let Some(p) = self.per_v {
+            let (a, e) = self.range_v();
+            if v < a || v > e {
+                v = crate::math::wrap_into(v, a, p);
+            }
+        }
+        (u, v)
+    }
     pub fn eval_d1(&self, u: f64, v: f64) -> (V3, V3, V3) {
+        let (u, v) = self.wrap_uv(u, v);
         let su = find_span(self.nu - 1, self.pu, u, &self.ku);
         let sv = find_span(self.nv - 1, self.pv, v, &self.kv);
         let mut du = [[0.0; 16]; 3];
@@ -311,6 +362,7 @@ impl BSurf {
         (p, pu, pv)
     }
     pub fn eval(&self, u: f64, v: f64) -> V3 {
+        let (u, v) = self.wrap_uv(u, v);
         let su = find_span(self.nu - 1, self.pu, u, &self.ku);
         let sv = find_span(self.nv - 1, self.pv, v, &self.kv);
         let mut du = [[0.0; 16]; 3];

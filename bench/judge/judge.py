@@ -93,26 +93,54 @@ def occt_shape(path):
     r = IGESControl_Reader() if ext in ("igs", "iges") else STEPControl_Reader()
     r.ReadFile(path); r.TransferRoots(); return r.OneShape()
 
-def deviation(path, pts):
-    """Distances from points to the exact OCCT shape (faces)."""
+def deviation(path, pts, mesh_tris, tol_mm, n_rev):
+    """Forward: distances from mesh sample points to the exact OCCT faces.
+    Reverse: distances from points on the exact faces (OCCT's own fine mesh) to our mesh."""
     from OCP.BRepExtrema import BRepExtrema_DistShapeShape
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
     from OCP.gp import gp_Pnt
     from OCP.TopExp import TopExp_Explorer
     from OCP.TopAbs import TopAbs_FACE
-    from OCP.BRep import BRep_Builder
-    from OCP.TopoDS import TopoDS_Compound
+    from OCP.BRep import BRep_Builder, BRep_Tool
+    from OCP.TopoDS import TopoDS_Compound, TopoDS
+    from OCP.TopLoc import TopLoc_Location
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
     shape = occt_shape(path)
-    # compound of faces only (distance to the surface, not to the solid interior)
     comp = TopoDS_Compound(); bb = BRep_Builder(); bb.MakeCompound(comp)
     ex = TopExp_Explorer(shape, TopAbs_FACE)
-    while ex.More(): bb.Add(comp, ex.Current()); ex.Next()
-    d = []
+    faces = []
+    while ex.More(): bb.Add(comp, ex.Current()); faces.append(TopoDS.Face(ex.Current())); ex.Next()
+    fwd = []
     for p in pts:
         v = BRepBuilderAPI_MakeVertex(gp_Pnt(*map(float, p))).Vertex()
         ds = BRepExtrema_DistShapeShape(v, comp)
-        d.append(ds.Value() if ds.IsDone() else float("inf"))
-    return d
+        fwd.append(ds.Value() if ds.IsDone() else float("inf"))
+    rev = []
+    if n_rev > 0 and mesh_tris is not None:
+        BRepMesh_IncrementalMesh(comp, tol_mm * 0.25, False, 0.2, True)
+        samples = []
+        for f in faces:
+            loc = TopLoc_Location()
+            tri = BRep_Tool.Triangulation_s(f, loc)
+            if tri is None: continue
+            tr = loc.Transformation()
+            nodes = np.array([[tri.Node(i).Transformed(tr).X(), tri.Node(i).Transformed(tr).Y(), tri.Node(i).Transformed(tr).Z()] for i in range(1, tri.NbNodes() + 1)])
+            tris = np.array([tri.Triangle(i).Get() for i in range(1, tri.NbTriangles() + 1)]) - 1
+            if len(tris) == 0: continue
+            c = nodes[tris].mean(axis=1)
+            a = np.linalg.norm(np.cross(nodes[tris[:, 1]] - nodes[tris[:, 0]], nodes[tris[:, 2]] - nodes[tris[:, 0]]), axis=1) / 2
+            samples.append((c, a))
+        if samples:
+            C = np.concatenate([s[0] for s in samples]); A = np.concatenate([s[1] for s in samples])
+            rng = np.random.default_rng(42)
+            k = min(n_rev, len(C))
+            idx = rng.choice(len(C), size=k, replace=False, p=A / A.sum()) if A.sum() > 0 else np.arange(k)
+            import trimesh
+            V, F = mesh_tris
+            tm = trimesh.Trimesh(vertices=V, faces=F, process=False)
+            _, d, _ = trimesh.proximity.closest_point(tm, C[idx])
+            rev = list(d)
+    return fwd, rev
 
 def judge_one(path, args):
     name = os.path.basename(path)
@@ -158,7 +186,9 @@ def judge_one(path, args):
         rec["diag"] = diag
     else:
         rec["dbox"] = 1.0 if rb else 0.0
-    # deviation sampling: triangle centroids (catch wrong trimming) + vertices
+    rec["tol_mm"] = rep.get("tolerance_mm", args.rel * rec.get("diag", 1))
+    rec["ref_solid_area"] = ref["solid_area"]
+    # deviation sampling: triangle centroids (catch wrong trimming) + reverse coverage
     if args.samples > 0 and allpts:
         rng = random.Random(1234)
         cents = []
@@ -168,23 +198,37 @@ def judge_one(path, args):
             idx = rng.sample(range(len(tris)), min(k, len(tris)))
             for i in idx:
                 cents.append(pw[tris[i]].mean(axis=0))
+        V = np.concatenate([pw for pw, _ in allpts]); offs = np.cumsum([0] + [len(pw) for pw, _ in allpts])[:-1]
+        F = np.concatenate([t.astype(np.int64) + o for (pw, t), o in zip(allpts, offs)])
         try:
-            d = deviation(path, cents)
-            tol_mm = rep["tolerance"] * (rec.get("diag", 1) / max(rep["tolerance"] / args.rel, 1e-12)) if False else None
-            d = np.array(d)
+            fwd, rev = deviation(path, cents, (V, F), rec["tol_mm"], args.samples)
+            d = np.array(fwd)
             rec["dev_max"] = float(d.max()); rec["dev_p99"] = float(np.percentile(d, 99)); rec["dev_n"] = len(d)
+            if rev:
+                rv_ = np.array(rev); rec["rev_max"] = float(rv_.max()); rec["rev_p99"] = float(np.percentile(rv_, 99))
         except Exception as e:
             rec["dev_error"] = str(e)[:200]
     return rec
 
+def checks(r, args):
+    """Named pass/fail checks for one judged file."""
+    t = r.get("tol_mm", 0)
+    return {
+        "faces": r["failed_faces"] == 0,
+        "solids": r["n_solids"] == r["ref_solids"],
+        "watertight": r["open_solids"] == 0,
+        "volume": abs(r["volume"] - r["ref_volume"]) <= 1.0 * t * r.get("ref_solid_area", 0) + 1e-9 * max(r["ref_volume"], 1),
+        "area": abs(r["da"]) <= 0.015,
+        "bbox": r["dbox"] * r.get("diag", 0) <= 2 * t + 1e-9,
+        "deviation": r.get("dev_max", 0) <= 2.0 * t + 1e-7,
+        "coverage": r.get("rev_max", 0) <= 2.25 * t + 1e-7,
+    }
+
 def classify(r, args):
     if r.get("ref_error"): return "ref-error"
     if r.get("error"): return "error"
-    tol_mm = args.rel * r.get("diag", 0)
-    ok = (r["failed_faces"] == 0 and r["n_solids"] == r["ref_solids"] and r["open_solids"] == 0
-          and abs(r["dv"]) <= args.vtol and abs(r["da"]) <= args.vtol and r["dbox"] <= 2 * args.rel
-          and r.get("dev_max", 0) <= 2.0 * tol_mm + 1e-6)
-    return "clean" if ok else "issues"
+    c = checks(r, args); r["failed_checks"] = [k for k, v in c.items() if not v]
+    return "clean" if all(c.values()) else "issues"
 
 def main():
     ap = argparse.ArgumentParser()
@@ -218,21 +262,18 @@ def main():
     if judged:
         ff = sum(r["failed_faces"] for r in judged); tf = sum(r["faces"] for r in judged)
         lines.append(f"faces tessellated: {tf-ff}/{tf} ({pct((tf-ff)/max(tf,1))})")
-        lines.append(f"solid count match: {sum(r['n_solids']==r['ref_solids'] for r in judged)}/{len(judged)}")
-        lines.append(f"watertight solids: files with open solids {sum(r['open_solids']>0 for r in judged)}")
-        lines.append(f"|dV| <= {args.vtol}: {sum(abs(r['dv'])<=args.vtol for r in judged)}  |dA| <= {args.vtol}: {sum(abs(r['da'])<=args.vtol for r in judged)}")
+        names = list(checks(judged[0], args).keys())
+        lines.append("checks passed (files): " + ", ".join(f"{k} {sum(k not in r['failed_checks'] for r in judged)}" for k in names))
         dv = sorted(abs(r["dv"]) for r in judged); da = sorted(abs(r["da"]) for r in judged)
         lines.append(f"median |dV| {dv[len(dv)//2]:.2e}, median |dA| {da[len(da)//2]:.2e}")
-        dev_ok = sum(r.get("dev_max", 0) <= 2 * args.rel * r.get("diag", 0) + 1e-6 for r in judged)
-        lines.append(f"deviation max <= 2*tol: {dev_ok}/{len(judged)}")
-        lines.append(f"total time: {sum(r.get('time_s',0) for r in judged):.1f}s, tessellate {sum(r.get('tess_s',0) for r in judged):.1f}s, triangles {sum(r.get('triangles',0) for r in judged)}")
-    lines += ["", "| file | status | faces failed | solids | dV | dA | dbox/diag | open | dev max/tol | time |", "|---|---|---|---|---|---|---|---|---|---|"]
+        lines.append(f"total time: {sum(r.get('time_s',0) for r in judged):.1f}s, read {sum(r.get('read_s',0) for r in judged):.1f}s, tessellate {sum(r.get('tess_s',0) for r in judged):.1f}s, triangles {sum(r.get('triangles',0) for r in judged)}")
+    lines += ["", "| file | status | failed checks | faces failed | solids | dV | dA | open | dev/tol | cov/tol | time |", "|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in res:
         if r["status"] in ("clean",) and not os.environ.get("ALL"): continue
         if r["status"] in ("error", "ref-error"):
             lines.append(f"| {r['file']} | {r['status']} | {str(r.get('error') or r.get('ref_error'))[:60]} | | | | | | | |"); continue
-        tol = args.rel * r.get("diag", 1)
-        lines.append(f"| {r['file']} | {r['status']} | {r['failed_faces']}/{r['faces']} | {r['n_solids']}/{r['ref_solids']} | {r['dv']:+.1e} | {r['da']:+.1e} | {r['dbox']:.1e} | {r['open_solids']} | {r.get('dev_max',0)/max(tol,1e-12):.2f} | {r.get('time_s',0):.2f} |")
+        tol = r.get("tol_mm", 1)
+        lines.append(f"| {r['file']} | {r['status']} | {' '.join(r.get('failed_checks', []))} | {r['failed_faces']}/{r['faces']} | {r['n_solids']}/{r['ref_solids']} | {r['dv']:+.1e} | {r['da']:+.1e} | {r['open_solids']} | {r.get('dev_max',0)/max(tol,1e-12):.2f} | {r.get('rev_max',0)/max(tol,1e-12):.2f} | {r.get('time_s',0):.2f} |")
     open(os.path.join(args.out, "summary.md"), "w").write("\n".join(lines) + "\n")
     print("\n".join(lines[:12]))
 

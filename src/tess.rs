@@ -283,6 +283,7 @@ struct FaceCtx<'a> {
     pu: Option<f64>,
     pv: Option<f64>,
     same_sense: bool,
+    debug: bool,
 }
 
 /// Build 3D loops (point lists with per-point edge tags) for a face.
@@ -354,7 +355,7 @@ fn signed_area(r: &[V2]) -> f64 {
 /// Map loop points to the surface parameter space, resolving seams, poles and periodicity.
 /// Returns uv rings (closed polygons, possibly with "cut" segments) and the 3D point of each
 /// ring vertex.
-fn param_loops(ctx: &FaceCtx, loops: &mut [(Vec<LPt>, Vec<(u64, bool)>, bool)]) -> Result<Vec<Vec<(V2, V3)>>, String> {
+fn param_loops(ctx: &FaceCtx, loops: &mut [(Vec<LPt>, Vec<(u64, bool)>, bool)], vertex_pts: &[V3]) -> Result<Vec<Vec<(V2, V3)>>, String> {
     let s = ctx.s;
     // 1. raw inversion with hint chaining
     for (pts, _, _) in loops.iter_mut() {
@@ -366,6 +367,13 @@ fn param_loops(ctx: &FaceCtx, loops: &mut [(Vec<LPt>, Vec<(u64, bool)>, bool)]) 
             lp.pole = du || dv;
             if !lp.pole {
                 prev = Some(uv);
+            }
+        }
+    }
+    if ctx.debug {
+        for (pts, _, _) in loops.iter() {
+            for p in pts.iter() {
+                eprintln!("raw e{} ({:.5},{:.5})", p.edge, p.uv.u, p.uv.v);
             }
         }
     }
@@ -467,16 +475,54 @@ fn param_loops(ctx: &FaceCtx, loops: &mut [(Vec<LPt>, Vec<(u64, bool)>, bool)]) 
                 plain.push(rr);
             }
         }
-        // domain bounds in the non-wrapping direction (for loops that reach a pole/edge)
+        // limits in the non-wrapping direction for bands that reach a pole: vertex loops,
+        // surface singularities, then the parameter domain
         let (d0, d1, d2, d3) = s.domain();
-        let (vlo, vhi) = if swap { (d0, d1) } else { (d2, d3) };
+        let (dlo, dhi) = if swap { (d0, d1) } else { (d2, d3) };
+        let mut sing: Vec<f64> = s.singular_params(!swap);
+        for v in vertex_pts {
+            let q = s.invert(*v, None);
+            sing.push(if swap { q.u } else { q.v });
+        }
+        let vmin_b = band_loops.iter().flat_map(|r| r.iter().map(|x| x.0.v)).fold(f64::INFINITY, f64::min);
+        let vmax_b = band_loops.iter().flat_map(|r| r.iter().map(|x| x.0.v)).fold(f64::NEG_INFINITY, f64::max);
+        let vlo = sing.iter().copied().filter(|&v| v <= vmin_b + 1e-9).fold(f64::NEG_INFINITY, f64::max);
+        let vhi = sing.iter().copied().filter(|&v| v >= vmax_b - 1e-9).fold(f64::INFINITY, f64::min);
+        let vlo = if vlo.is_finite() { vlo } else { dlo };
+        let vhi = if vhi.is_finite() { vhi } else { dhi };
         let interior_left = ctx.same_sense != swap; // swapping coordinates mirrors orientation
-        let bands = build_bands(&band_loops, per, vlo, vhi, interior_left, |uv| {
+        let vper = if swap { ctx.pu } else { ctx.pv };
+        // place the cut between bands where it has the most clearance from holes
+        let holes: Vec<(f64, f64)> = plain
+            .iter()
+            .map(|r| {
+                let lo = r.iter().map(|x| x.0.u).fold(f64::INFINITY, f64::min);
+                let hi = r.iter().map(|x| x.0.u).fold(f64::NEG_INFINITY, f64::max);
+                (lo, hi)
+            })
+            .collect();
+        let cut = if holes.is_empty() {
+            None
+        } else {
+            let clearance = |u: f64| -> f64 {
+                holes
+                    .iter()
+                    .map(|&(lo, hi)| {
+                        let mid = 0.5 * (lo + hi);
+                        let half = 0.5 * (hi - lo);
+                        let d = (wrap_into(u - mid + per / 2.0, 0.0, per) - per / 2.0).abs();
+                        d - half
+                    })
+                    .fold(f64::INFINITY, f64::min)
+            };
+            band_loops.iter().flat_map(|r| r.iter().map(|x| x.0.u)).map(|u| (clearance(u), u)).max_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
+        };
+        let bands = build_bands(&band_loops, per, vlo, vhi, interior_left, vper, cut, |uv| {
             let q = sw(uv);
             s.eval(q.u, q.v)
         })?;
-        // window for plain loops: [c, c+per) where c = start of the band
-        let c = bands.iter().flat_map(|b| b.iter().map(|x| x.0.u)).fold(f64::INFINITY, f64::min);
+        // window for plain loops: [c, c+per) where c = where the band rings start (the cut)
+        let c = bands.first().map(|b| b[0].0.u).unwrap_or(0.0);
         for mut r in plain {
             let cu = r.iter().map(|x| x.0.u).sum::<f64>() / r.len() as f64;
             let shift = wrap_into(cu, c, per) - cu;
@@ -562,25 +608,44 @@ fn resolve_periodic(ctx: &FaceCtx, loops: &mut [(Vec<LPt>, Vec<(u64, bool)>, boo
             *count.entry(*eid).or_insert(0) += 1;
         }
     }
-    let mut seam_val: Option<f64> = None;
-    let mut is_seam_edge: Vec<Vec<bool>> = Vec::new();
+    // gather the periodic parameter of every sample of every multiply-used edge, over all its
+    // occurrences in the face (an occurrence may contribute a single point after de-duplication)
+    let mut samples: HashMap<u64, Vec<f64>> = HashMap::new();
     for (pts, seq, _) in loops.iter() {
-        let mut flags = vec![false; seq.len()];
-        for (k, (eid, _)) in seq.iter().enumerate() {
-            if count.get(eid).copied().unwrap_or(0) < 2 {
+        for p in pts.iter() {
+            if p.pole || p.edge >= seq.len() {
                 continue;
             }
-            // constant periodic parameter along the edge (mod per)?
-            let ps: Vec<&LPt> = pts.iter().filter(|p| p.edge == k && !p.pole).collect();
-            if ps.is_empty() {
-                continue;
+            let eid = seq[p.edge].0;
+            if count.get(&eid).copied().unwrap_or(0) >= 2 {
+                samples.entry(eid).or_default().push(get(p.uv));
             }
-            let r = get(ps[0].uv);
-            let constant = ps.iter().all(|p| {
-                let d = (get(p.uv) - r).rem_euclid(per);
+        }
+    }
+    let seam_ids: HashMap<u64, f64> = samples
+        .into_iter()
+        .filter_map(|(eid, v)| {
+            if v.len() < 2 {
+                return None;
+            }
+            let r = v[0];
+            let constant = v.iter().all(|x| {
+                let d = (x - r).rem_euclid(per);
                 d.min(per - d) < 1e-6 * per
             });
             if constant {
+                Some((eid, r))
+            } else {
+                None
+            }
+        })
+        .collect();
+    let mut seam_val: Option<f64> = None;
+    let mut is_seam_edge: Vec<Vec<bool>> = Vec::new();
+    for (_, seq, _) in loops.iter() {
+        let mut flags = vec![false; seq.len()];
+        for (k, (eid, _)) in seq.iter().enumerate() {
+            if let Some(&r) = seam_ids.get(eid) {
                 flags[k] = true;
                 if seam_val.is_none() {
                     seam_val = Some(r);
@@ -702,6 +767,8 @@ fn build_bands(
     vlo: f64,
     vhi: f64,
     interior_left: bool,
+    vper: Option<f64>,
+    cut: Option<f64>,
     eval: impl Fn(V2) -> V3,
 ) -> Result<Vec<Vec<(V2, V3)>>, String> {
     // each band: direction (+u or -u), mean v
@@ -729,7 +796,23 @@ fn build_bands(
         .collect();
     bands.sort_by(|a, b| a.vmean.total_cmp(&b.vmean));
     // interior above a band if (up && interior_left) || (!up && !interior_left)
-    let above: Vec<bool> = bands.iter().map(|b| b.up == interior_left).collect();
+    let mut above: Vec<bool> = bands.iter().map(|b| b.up == interior_left).collect();
+    // When the other direction is periodic too, a band with the interior below it may really
+    // bound a region that continues past the period: lift it by one period.
+    if let Some(vp) = vper {
+        let mut guard = 0;
+        while !above.is_empty() && !above[0] && guard < bands.len() {
+            let mut b = bands.remove(0);
+            for x in b.pts.iter_mut() {
+                x.0.v += vp;
+            }
+            b.vmean += vp;
+            bands.push(b);
+            let a = above.remove(0);
+            above.push(a);
+            guard += 1;
+        }
+    }
     // Normalise each band so that its first point is at the band's minimum u and it is listed
     // in increasing-u order as a polyline from u0 to u0+per (points carry their own 3D).
     let unroll = |b: &B| -> Vec<(V2, V3)> {
@@ -737,20 +820,26 @@ fn build_bands(
         if !b.up {
             pts.reverse();
         }
-        // rotate to start at min u (mod per) vertex
+        // rotate to start at the vertex nearest the cut (or at min u)
         let mut start = 0;
         let mut best = f64::INFINITY;
         for (i, x) in pts.iter().enumerate() {
-            let u = wrap_into(x.0.u, 0.0, per);
-            if u < best {
-                best = u;
+            let score = match cut {
+                Some(c) => (wrap_into(x.0.u - c + per / 2.0, 0.0, per) - per / 2.0).abs(),
+                None => wrap_into(x.0.u, 0.0, per),
+            };
+            if score < best {
+                best = score;
                 start = i;
             }
         }
         pts.rotate_left(start);
         // unwrap monotonically
         let mut out: Vec<(V2, V3)> = Vec::with_capacity(pts.len() + 1);
-        let mut prev = wrap_into(pts[0].0.u, 0.0, per);
+        let mut prev = match cut {
+            Some(c) => unwrap_near(pts[0].0.u, c, per),
+            None => wrap_into(pts[0].0.u, 0.0, per),
+        };
         for (i, x) in pts.iter().enumerate() {
             let u = if i == 0 { prev } else { unwrap_near(x.0.u, prev, per) };
             out.push((v2(u, x.0.v), x.1));
@@ -1009,6 +1098,7 @@ pub fn tessellate_face(face: &Face, flip: bool, edges: &HashMap<u64, Arc<EdgePol
         pu: s.period_u(),
         pv: s.period_v(),
         same_sense: face.same_sense,
+        debug: std::env::var("STEPWRIGHT_DEBUG_FACE").ok().and_then(|v| v.parse::<u64>().ok()) == Some(face.id),
     };
     let rings: Vec<Vec<(V2, V3)>> = if loops.is_empty() {
         // unbounded face (e.g. full sphere with a vertex loop): the whole domain
@@ -1035,7 +1125,8 @@ pub fn tessellate_face(face: &Face, flip: bool, edges: &HashMap<u64, Arc<EdgePol
         }
         vec![r]
     } else {
-        let r = param_loops(&ctx, &mut loops);
+        let vpts: Vec<V3> = face.loops.iter().filter_map(|l| if let Bound::Vertex(p) = &l.bound { Some(*p) } else { None }).collect();
+        let r = param_loops(&ctx, &mut loops, &vpts);
         if std::env::var("STEPWRIGHT_DEBUG_FACE").ok().and_then(|v| v.parse::<u64>().ok()) == Some(face.id) {
             eprintln!("face #{} surface {} same_sense {} pu {:?} pv {:?}", face.id, s.kind(), face.same_sense, ctx.pu, ctx.pv);
             for (k, (pts, seq, outer)) in loops.iter().enumerate() {
@@ -1091,7 +1182,9 @@ fn triangulate_rings(ctx: &FaceCtx, rings: &[Vec<(V2, V3)>], color: Option<[f32;
     if !su.is_finite() || !sv.is_finite() {
         return Err("bad surface derivatives".into());
     }
-    let to_xy = |uv: V2| Point2::new(uv.u * su, uv.v * sv);
+    // spade rejects |x| < 2^-142; flush such values (they are numerical zeros)
+    let flush = |x: f64| if x.abs() < 1e-30 { 0.0 } else { x };
+    let to_xy = |uv: V2| Point2::new(flush(uv.u * su), flush(uv.v * sv));
     let to_uv = |p: Point2<f64>| v2(p.x / su, p.y / sv);
 
     // subdivide ring segments that collapse to a single 3D point (pole lines) and build the
@@ -1159,8 +1252,9 @@ fn triangulate_rings(ctx: &FaceCtx, rings: &[Vec<(V2, V3)>], color: Option<[f32;
             if !(xy.x.is_finite() && xy.y.is_finite()) {
                 return Err("non-finite uv".into());
             }
-            if let Some(h) = insert(&mut cdt, &mut p3, &mut uvs, &mut is_boundary, xy, x.1, true) {
-                hs.push(h);
+            match insert(&mut cdt, &mut p3, &mut uvs, &mut is_boundary, xy, x.1, true) {
+                Some(h) => hs.push(h),
+                None => return Err(format!("boundary point rejected by triangulator: {xy:?}")),
             }
         }
         ring_handles.push(hs);
@@ -1215,6 +1309,7 @@ fn triangulate_rings(ctx: &FaceCtx, rings: &[Vec<(V2, V3)>], color: Option<[f32;
     loop {
         passes += 1;
         let mut adds: Vec<Point2<f64>> = Vec::new();
+        let inside = if failed_constraints == 0 { classify_faces(&cdt) } else { vec![] };
         for f in cdt.inner_faces() {
             let vs = f.vertices();
             let ids = [vs[0].fix().index(), vs[1].fix().index(), vs[2].fix().index()];
@@ -1222,7 +1317,8 @@ fn triangulate_rings(ctx: &FaceCtx, rings: &[Vec<(V2, V3)>], color: Option<[f32;
                 (vs[0].position().x + vs[1].position().x + vs[2].position().x) / 3.0,
                 (vs[0].position().y + vs[1].position().y + vs[2].position().y) / 3.0,
             );
-            if !index.inside(c.x, c.y) {
+            let ins = if failed_constraints == 0 { inside[f.fix().index()] } else { index.inside(c.x, c.y) };
+            if !ins {
                 continue;
             }
             let (a, b, cc) = (p3[ids[0]], p3[ids[1]], p3[ids[2]]);
@@ -1262,13 +1358,22 @@ fn triangulate_rings(ctx: &FaceCtx, rings: &[Vec<(V2, V3)>], color: Option<[f32;
     let mut mesh = Mesh::default();
     let mut remap: Vec<u32> = vec![u32::MAX; p3.len()];
     let sign = if flip { -1.0 } else { 1.0 };
+    let inside = if failed_constraints == 0 { classify_faces(&cdt) } else { vec![] };
+    if ctx.debug {
+        eprintln!("triangulate: {} vertices, {} inner faces, failed constraints {failed_constraints}, inside {:?}", cdt.num_vertices(), cdt.num_inner_faces(), inside);
+        for f in cdt.inner_faces() {
+            let vs = f.vertices();
+            eprintln!("  face {} [{:?} {:?} {:?}]", f.fix().index(), vs[0].position(), vs[1].position(), vs[2].position());
+        }
+    }
     for f in cdt.inner_faces() {
         let vs = f.vertices();
         let c = Point2::new(
             (vs[0].position().x + vs[1].position().x + vs[2].position().x) / 3.0,
             (vs[0].position().y + vs[1].position().y + vs[2].position().y) / 3.0,
         );
-        if !index.inside(c.x, c.y) {
+        let ins = if failed_constraints == 0 { inside[f.fix().index()] } else { index.inside(c.x, c.y) };
+        if !ins {
             continue;
         }
         let ids = [vs[0].fix().index(), vs[1].fix().index(), vs[2].fix().index()];
@@ -1297,6 +1402,46 @@ fn triangulate_rings(ctx: &FaceCtx, rings: &[Vec<(V2, V3)>], color: Option<[f32;
     }
     mesh.groups.push((0, mesh.indices.len() as u32, color));
     Ok(mesh)
+}
+
+
+/// Classify inner faces of the CDT as inside/outside the trimmed domain by flood fill: the
+/// parity flips each time a constraint (boundary) edge is crossed. Indexed by face index.
+fn classify_faces(cdt: &ConstrainedDelaunayTriangulation<Point2<f64>>) -> Vec<bool> {
+    let n = cdt.num_all_faces();
+    let mut state: Vec<i8> = vec![-1; n];
+    let mut queue: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+    for face in cdt.inner_faces() {
+        for e in face.adjacent_edges() {
+            if e.rev().face().is_outer() {
+                let fi = face.fix().index();
+                if state[fi] == -1 {
+                    state[fi] = if cdt.is_constraint_edge(e.fix().as_undirected()) { 1 } else { 0 };
+                    queue.push_back(fi);
+                }
+            }
+        }
+    }
+    let handles: Vec<_> = cdt.inner_faces().map(|f| f.fix()).collect();
+    let mut by_index: Vec<Option<spade::handles::FixedFaceHandle<spade::handles::InnerTag>>> = vec![None; n];
+    for h in handles {
+        by_index[h.index()] = Some(h);
+    }
+    while let Some(fi) = queue.pop_front() {
+        let s = state[fi];
+        let f = cdt.face(by_index[fi].unwrap());
+        for e in f.adjacent_edges() {
+            if let Some(g) = e.rev().face().as_inner() {
+                let gi = g.fix().index();
+                if state[gi] != -1 {
+                    continue;
+                }
+                state[gi] = if cdt.is_constraint_edge(e.fix().as_undirected()) { 1 - s } else { s };
+                queue.push_back(gi);
+            }
+        }
+    }
+    state.into_iter().map(|x| x == 1).collect()
 }
 
 trait SubLen {

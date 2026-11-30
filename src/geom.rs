@@ -123,21 +123,7 @@ impl Curve {
     pub fn period(&self) -> Option<f64> {
         match self {
             Curve::Circle { .. } | Curve::Ellipse { .. } => Some(TAU),
-            Curve::BSpline(b) => {
-                let (a, e) = b.range();
-                let first = b.eval(a);
-                let last = b.eval(e);
-                // closed B-spline curves are handled as periodic over their range
-                let scale = b.ctrl_points().fold(Aabb::EMPTY, |mut bb, p| {
-                    bb.add(p);
-                    bb
-                });
-                if first.dist(last) <= 1e-9 * (1.0 + scale.diag()) {
-                    Some(e - a)
-                } else {
-                    None
-                }
-            }
+            Curve::BSpline(b) => b.period,
             _ => None,
         }
     }
@@ -431,7 +417,7 @@ impl Surface {
             Surface::Cylinder { .. } | Surface::Cone { .. } | Surface::Sphere { .. } | Surface::Torus { .. } | Surface::Revolution { .. } => {
                 Some(TAU)
             }
-            Surface::BSpline(b) => bspline_closed(b, true),
+            Surface::BSpline(b) => b.per_u,
             Surface::Extrusion { c, .. } => c.period(),
             Surface::Offset { basis, .. } => basis.period_u(),
             Surface::Plane { .. } => None,
@@ -440,7 +426,7 @@ impl Surface {
     pub fn period_v(&self) -> Option<f64> {
         match self {
             Surface::Torus { .. } => Some(TAU),
-            Surface::BSpline(b) => bspline_closed(b, false),
+            Surface::BSpline(b) => b.per_v,
             Surface::Revolution { c, .. } => c.period(),
             Surface::Offset { basis, .. } => basis.period_v(),
             _ => None,
@@ -681,6 +667,45 @@ impl Surface {
         (su.norm() < eps, sv.norm() < eps)
     }
 
+    /// Parameter values (of v when `of_v`, else of u) where the surface collapses to a point
+    /// along the other direction (poles, apexes, collapsed boundary rows).
+    pub fn singular_params(&self, of_v: bool) -> Vec<f64> {
+        match self {
+            Surface::Sphere { .. } if of_v => vec![-PI / 2.0, PI / 2.0],
+            Surface::Cone { r, tan_a, .. } if of_v && tan_a.abs() > 1e-12 => vec![-r / tan_a],
+            Surface::Offset { basis, .. } => basis.singular_params(of_v),
+            Surface::BSpline(_) | Surface::Revolution { .. } | Surface::Extrusion { .. } => {
+                let (u0, u1, v0, v1) = self.domain();
+                let (a, b, c, d) = if of_v { (v0, v1, u0, u1) } else { (u0, u1, v0, v1) };
+                if !(a.is_finite() && b.is_finite()) {
+                    return vec![];
+                }
+                let (c, d) = if c.is_finite() && d.is_finite() { (c, d) } else { (0.0, TAU) };
+                let mut out = vec![];
+                for t in [a, b] {
+                    let pts: Vec<V3> = (0..=8)
+                        .map(|k| {
+                            let w = c + (d - c) * k as f64 / 8.0;
+                            if of_v {
+                                self.eval(w, t)
+                            } else {
+                                self.eval(t, w)
+                            }
+                        })
+                        .collect();
+                    let len: f64 = pts.windows(2).map(|x| x[0].dist(x[1])).sum();
+                    let mid = if of_v { self.eval(0.5 * (c + d), 0.5 * (a + b)) } else { self.eval(0.5 * (a + b), 0.5 * (c + d)) };
+                    let size = pts[0].dist(mid).max(1e-12);
+                    if len < 1e-9 * size {
+                        out.push(t);
+                    }
+                }
+                out
+            }
+            _ => vec![],
+        }
+    }
+
     pub fn kind(&self) -> &'static str {
         match self {
             Surface::Plane { .. } => "plane",
@@ -719,6 +744,12 @@ fn sample_params(bp: &[f64], p: usize, cap: usize) -> Vec<f64> {
 
 /// A B-spline surface is treated as periodic in a direction when its two boundary iso-curves
 /// in that direction coincide (closed surface).
+/// Mark the closed directions of a B-spline surface (call once after construction).
+pub fn init_bspline_periods(b: &mut BSurf) {
+    b.per_u = bspline_closed(b, true);
+    b.per_v = bspline_closed(b, false);
+}
+
 fn bspline_closed(b: &BSurf, in_u: bool) -> Option<f64> {
     let (n_a, n_b) = if in_u { (b.nu, b.nv) } else { (b.nv, b.nu) };
     let bb = b.cw.iter().fold(Aabb::EMPTY, |mut bb, c| {

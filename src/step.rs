@@ -532,7 +532,10 @@ impl<'a> Decoder<'a> {
         let w: Option<Vec<Vec<f64>>> = weights
             .and_then(|w| w.as_list())
             .map(|rows| rows.iter().map(|r| r.as_list().map(|l| l.iter().filter_map(|v| v.as_f64()).collect()).unwrap_or_default()).collect());
-        BSurf::new(pu, pv, ctrl, w, ku, kv).map(|b| Surface::BSpline(Arc::new(b)))
+        BSurf::new(pu, pv, ctrl, w, ku, kv).map(|mut b| {
+            crate::geom::init_bspline_periods(&mut b);
+            Surface::BSpline(Arc::new(b))
+        })
     }
 
     // ---------------------------------------------------------------- topology

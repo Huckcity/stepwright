@@ -117,7 +117,7 @@ def deviation(path, pts, mesh_tris, tol_mm, n_rev):
         ds = BRepExtrema_DistShapeShape(v, comp)
         fwd.append(ds.Value() if ds.IsDone() else float("inf"))
     rev = []
-    if n_rev > 0 and mesh_tris is not None:
+    if mesh_tris is not None:
         BRepMesh_IncrementalMesh(comp, tol_mm * 0.25, False, 0.2, True)
         samples = []
         for f in faces:
@@ -131,7 +131,22 @@ def deviation(path, pts, mesh_tris, tol_mm, n_rev):
             c = nodes[tris].mean(axis=1)
             a = np.linalg.norm(np.cross(nodes[tris[:, 1]] - nodes[tris[:, 0]], nodes[tris[:, 2]] - nodes[tris[:, 0]]), axis=1) / 2
             samples.append((c, a))
-        if samples:
+        # OCCT's own fine mesh of the exact faces: an independent upper bound for the forward
+        # distance (guards against BRepExtrema point-classification failures on odd faces)
+        import trimesh
+        allv = []; allf = []; off = 0
+        for f in faces:
+            loc = TopLoc_Location(); tri = BRep_Tool.Triangulation_s(f, loc)
+            if tri is None: continue
+            tr = loc.Transformation()
+            nodes = np.array([[q.X(), q.Y(), q.Z()] for q in (tri.Node(i).Transformed(tr) for i in range(1, tri.NbNodes() + 1))])
+            tris = np.array([tri.Triangle(i).Get() for i in range(1, tri.NbTriangles() + 1)]) - 1
+            allv.append(nodes); allf.append(tris + off); off += len(nodes)
+        if allv and len(fwd):
+            om = trimesh.Trimesh(vertices=np.concatenate(allv), faces=np.concatenate(allf), process=False)
+            _, dm, _ = trimesh.proximity.closest_point(om, np.array(pts))
+            fwd = [min(a, b + 0.25 * tol_mm) for a, b in zip(fwd, dm)]
+        if samples and n_rev > 0:
             C = np.concatenate([s[0] for s in samples]); A = np.concatenate([s[1] for s in samples])
             rng = np.random.default_rng(42)
             k = min(n_rev, len(C))

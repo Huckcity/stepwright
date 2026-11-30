@@ -517,7 +517,7 @@ fn param_loops(ctx: &FaceCtx, loops: &mut [(Vec<LPt>, Vec<(u64, bool)>, bool)], 
             };
             band_loops.iter().flat_map(|r| r.iter().map(|x| x.0.u)).map(|u| (clearance(u), u)).max_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
         };
-        let bands = build_bands(&band_loops, per, vlo, vhi, interior_left, vper, cut, |uv| {
+        let bands = build_bands(&band_loops, per, vlo, vhi, interior_left, vper, cut, ctx.tol, |uv| {
             let q = sw(uv);
             s.eval(q.u, q.v)
         })?;
@@ -765,22 +765,81 @@ fn resolve_periodic(ctx: &FaceCtx, loops: &mut [(Vec<LPt>, Vec<(u64, bool)>, boo
     }
     // no seam: continuity unwrapping. The free parameter may jump arbitrarily across a pole,
     // so start each loop right after a pole.
-    for (pts, _, _) in loops.iter_mut() {
+    let nloops = loops.len();
+    for (pts, _, outer) in loops.iter_mut() {
         let n = pts.len();
         let start = pts.iter().position(|p| p.pole).map(|i| (i + 1) % n).unwrap_or(0);
         let mut prev: Option<f64> = None;
+        // run index of each point (runs are separated by poles)
+        let mut run_of = vec![usize::MAX; n];
+        let mut run = 0usize;
+        let mut last_pole = false;
         for k in 0..n {
-            let lp = &mut pts[(start + k) % n];
-            if lp.pole {
+            let i = (start + k) % n;
+            if pts[i].pole {
+                last_pole = true;
                 continue;
             }
-            let x = get(lp.uv);
+            if last_pole && prev.is_some() {
+                run += 1;
+            }
+            last_pole = false;
+            run_of[i] = run;
+            let x = get(pts[i].uv);
             let y = match prev {
                 Some(p) => unwrap_near(x, p, per),
                 None => x,
             };
-            set(&mut lp.uv, y);
+            set(&mut pts[i].uv, y);
             prev = Some(y);
+        }
+        // Several runs: the shift between runs across a pole is ambiguous. Choose the shifts
+        // that give the loop the orientation the face sense implies (outer loops CCW in uv
+        // when the face agrees with the surface normal).
+        let nruns = run + 1;
+        if nruns >= 2 && nruns <= 4 && (*outer || nloops == 1) {
+            let want = if ctx.same_sense { 1.0 } else { -1.0 };
+            let base: Vec<V2> = pts.iter().map(|p| p.uv).collect();
+            let mut best: Option<(f64, Vec<i32>)> = None;
+            let combos = 3usize.pow((nruns - 1) as u32);
+            for c in 0..combos {
+                let mut shifts = vec![0i32; nruns];
+                let mut cc = c;
+                for r in 1..nruns {
+                    shifts[r] = (cc % 3) as i32 - 1;
+                    cc /= 3;
+                }
+                let ring: Vec<V2> = (0..n)
+                    .filter(|&i| !pts[i].pole)
+                    .map(|i| {
+                        let mut q = base[i];
+                        let sh = shifts[run_of[i]] as f64 * per;
+                        if in_u {
+                            q.u += sh
+                        } else {
+                            q.v += sh
+                        }
+                        q
+                    })
+                    .collect();
+                let a = signed_area(&ring);
+                if a * want > 0.0 {
+                    let score = a.abs();
+                    if best.as_ref().map(|b| score < b.0).unwrap_or(true) {
+                        best = Some((score, shifts));
+                    }
+                }
+            }
+            if let Some((_, shifts)) = best {
+                for i in 0..n {
+                    if pts[i].pole {
+                        continue;
+                    }
+                    let sh = shifts[run_of[i]] as f64 * per;
+                    let x = get(pts[i].uv) + sh;
+                    set(&mut pts[i].uv, x);
+                }
+            }
         }
     }
 }
@@ -796,6 +855,7 @@ fn build_bands(
     interior_left: bool,
     vper: Option<f64>,
     cut: Option<f64>,
+    tol: f64,
     eval: impl Fn(V2) -> V3,
 ) -> Result<Vec<Vec<(V2, V3)>>, String> {
     // each band: direction (+u or -u), mean v
@@ -888,6 +948,31 @@ fn build_bands(
         (0..=steps).map(|k| (v2(u_a + (u_b - u_a) * k as f64 / steps as f64, v), p)).collect()
     };
     let steps = 48;
+    // interior points of a cut (a straight uv segment that is not a model edge), subdivided
+    // until the surface stays within tolerance of the chords
+    let cut_pts = |a: (V2, V3), b: (V2, V3)| -> Vec<(V2, V3)> {
+        let lerp = |t: f64| v2(a.0.u + (b.0.u - a.0.u) * t, a.0.v + (b.0.v - a.0.v) * t);
+        let mut out: Vec<(V2, V3)> = Vec::new();
+        let mut stack = vec![(0.0f64, a.1, 1.0f64, b.1, 0usize)];
+        let mut done: Vec<(f64, V2, V3)> = Vec::new();
+        while let Some((t0, p0, t1, p1, d)) = stack.pop() {
+            let tm = 0.5 * (t0 + t1);
+            let um = lerp(tm);
+            let pm = eval(um);
+            let dev = pm.dist((p0 + p1) * 0.5);
+            if d < 10 && (dev > tol || d < 1) {
+                stack.push((tm, pm, t1, p1, d + 1));
+                stack.push((t0, p0, tm, pm, d + 1));
+                done.push((tm, um, pm));
+            }
+        }
+        done.sort_by(|x, y| x.0.total_cmp(&y.0));
+        for (_, uv, p) in done {
+            out.push((uv, p));
+        }
+        out
+    };
+    let shifted = |pts: &[(V2, V3)]| -> Vec<(V2, V3)> { pts.iter().rev().map(|x| (v2(x.0.u + per, x.0.v), x.1)).collect() };
     while i < n {
         if !above[i] {
             // interior below this band: region from the lower domain limit up to it
@@ -896,10 +981,14 @@ fn build_bands(
             }
             let top = &unrolled[i];
             let u0 = top[0].0.u;
+            let pl = pole_line(u0, u0 + per, vlo, steps);
+            let trev: Vec<(V2, V3)> = top.iter().rev().cloned().collect();
+            let left = cut_pts(*trev.last().unwrap(), pl[0]);
             let mut ring: Vec<(V2, V3)> = Vec::new();
-            // bottom pole line from u0 to u0+per, then up the right cut, top band reversed
-            ring.extend(pole_line(u0, u0 + per, vlo, steps));
-            ring.extend(top.iter().rev().cloned());
+            ring.extend(pl);
+            ring.extend(shifted(&left));
+            ring.extend(trev);
+            ring.extend(left);
             rings.push(ring);
             i += 1;
             continue;
@@ -910,12 +999,15 @@ fn build_bands(
             let top = &unrolled[i + 1];
             let shift = (bot[0].0.u - top[0].0.u) / per;
             let k = shift.round();
-            let mut ring: Vec<(V2, V3)> = bot.clone();
             // top band shifted into the same window, traversed right-to-left
             let off = k * per;
             let mut t: Vec<(V2, V3)> = top.iter().map(|x| (v2(x.0.u + off, x.0.v), x.1)).collect();
             t.reverse();
+            let left = cut_pts(*t.last().unwrap(), bot[0]);
+            let mut ring: Vec<(V2, V3)> = bot.clone();
+            ring.extend(shifted(&left));
             ring.extend(t);
+            ring.extend(left);
             rings.push(ring);
             i += 2;
         } else {
@@ -925,10 +1017,13 @@ fn build_bands(
             }
             let bot = &unrolled[i];
             let u0 = bot[0].0.u;
-            let mut ring: Vec<(V2, V3)> = bot.clone();
             let mut pl = pole_line(u0, u0 + per, vhi, steps);
             pl.reverse();
+            let left = cut_pts(*pl.last().unwrap(), bot[0]);
+            let mut ring: Vec<(V2, V3)> = bot.clone();
+            ring.extend(shifted(&left));
             ring.extend(pl);
+            ring.extend(left);
             rings.push(ring);
             i += 1;
         }
@@ -1387,10 +1482,11 @@ fn triangulate_rings(ctx: &FaceCtx, rings: &[Vec<(V2, V3)>], color: Option<[f32;
     let sign = if flip { -1.0 } else { 1.0 };
     let inside = if failed_constraints == 0 { classify_faces(&cdt) } else { vec![] };
     if ctx.debug {
-        eprintln!("triangulate: {} vertices, {} inner faces, failed constraints {failed_constraints}, inside {:?}", cdt.num_vertices(), cdt.num_inner_faces(), inside);
-        for f in cdt.inner_faces() {
-            let vs = f.vertices();
-            eprintln!("  face {} [{:?} {:?} {:?}]", f.fix().index(), vs[0].position(), vs[1].position(), vs[2].position());
+        eprintln!("triangulate: {} vertices, {} inner faces, failed constraints {failed_constraints}, su {su} sv {sv} lo {lo:?} hi {hi:?}", cdt.num_vertices(), cdt.num_inner_faces());
+        for (i, uv) in uvs.iter().enumerate() {
+            if uv.u < lo.u - 1e-9 || uv.u > hi.u + 1e-9 || uv.v < lo.v - 1e-9 || uv.v > hi.v + 1e-9 {
+                eprintln!("  vertex {i} outside box: uv {uv:?} boundary {}", is_boundary[i]);
+            }
         }
     }
     for f in cdt.inner_faces() {

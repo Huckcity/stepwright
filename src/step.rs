@@ -71,26 +71,36 @@ impl<'a> Decoder<'a> {
     }
 
     fn detect_angle_unit(&self) -> f64 {
-        // Look for a PLANE_ANGLE_UNIT that is a conversion-based degree.
+        // The plane-angle unit assigned by the geometric representation contexts (the ones that
+        // carry GLOBAL_UNIT_ASSIGNED_CONTEXT); other angle units in the file (e.g. for PMI) don't
+        // apply to geometry. Majority vote over contexts.
+        let mut votes: HashMap<u64, usize> = HashMap::new();
         for (_, e) in self.f.iter() {
-            if let Entity::Complex(rs) = e {
-                let has_pa = rs.iter().any(|r| self.f.type_name(r.ty) == "PLANE_ANGLE_UNIT");
-                if !has_pa {
-                    continue;
-                }
-                if let Some(cb) = rs.iter().find(|r| self.f.type_name(r.ty) == "CONVERSION_BASED_UNIT") {
-                    if let Some(mwu) = cb.args.get(1).and_then(|v| v.as_ref()) {
-                        if let Some(a) = self.args(mwu) {
-                            if let Some(x) = a.first().and_then(|v| v.as_f64()) {
-                                if x > 0.0 && x < 1.0 {
-                                    return x;
-                                }
-                            }
-                        }
+            let Entity::Complex(_) = e else { continue };
+            if !has_type(self.f, e, "GEOMETRIC_REPRESENTATION_CONTEXT") {
+                continue;
+            }
+            let Some(g) = rec_of(self.f, e, "GLOBAL_UNIT_ASSIGNED_CONTEXT") else { continue };
+            for u in g.args.first().and_then(|v| v.as_list()).unwrap_or(&[]) {
+                let Some(uid) = u.as_ref() else { continue };
+                if let Some(ue) = self.ent(uid) {
+                    if has_type(self.f, ue, "PLANE_ANGLE_UNIT") {
+                        *votes.entry(uid).or_insert(0) += 1;
                     }
-                    return PI / 180.0;
                 }
             }
+        }
+        let Some((&uid, _)) = votes.iter().max_by_key(|(id, n)| (**n, std::cmp::Reverse(**id))) else { return 1.0 };
+        let Some(ue) = self.ent(uid) else { return 1.0 };
+        if let Some(cb) = rec_of(self.f, ue, "CONVERSION_BASED_UNIT") {
+            if let Some(mwu) = cb.args.get(1).and_then(|v| v.as_ref()) {
+                if let Some(x) = self.args(mwu).and_then(|a| a.first()).and_then(|v| v.as_f64()) {
+                    if x > 0.0 && x < 1.0 {
+                        return x;
+                    }
+                }
+            }
+            return PI / 180.0;
         }
         1.0
     }

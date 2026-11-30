@@ -1,0 +1,33 @@
+[package]
+name = "stepwright"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Pure-Rust STEP (ISO 10303-21) and IGES B-rep reader and tessellator: CAD to glTF, STL, OBJ, PLY and 3MF"
+repository = "https://github.com/Huckcity/stepwright"
+readme = "README.md"
+keywords = ["step", "cad", "brep", "tessellation", "gltf"]
+categories = ["graphics", "science", "encoding"]
+rust-version = "1.80"
+
+[lib]
+name = "stepwright"
+path = "src/lib.rs"
+
+[[bin]]
+name = "stepwright"
+path = "src/main.rs"
+
+[dependencies]
+spade = "2.15"
+rayon = { version = "1.10", optional = true }
+
+[features]
+default = ["parallel"]
+parallel = ["rayon"]
+
+[profile.release]
+opt-level = 3
+debug = 1
+lto = "thin"
+codegen-units = 4

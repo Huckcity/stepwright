@@ -62,14 +62,14 @@ def one(path, args):
     env = dict(os.environ, RAYON_NUM_THREADS="1")
     rep = "/tmp/inc_%d.json" % os.getpid()
     t0 = time.perf_counter()
-    p = subprocess.run([args.bin, path, "-q", "--rel", str(args.rel), "--report", rep], env=env, capture_output=True, timeout=600)
+    p = subprocess.run([args.bin, path, "-q", "--rel", str(args.rel * args.mine_scale), "--report", rep], env=env, capture_output=True, timeout=600)
     wall = time.perf_counter() - t0
     if p.returncode != 0: return {"file": name, "error": "stepwright failed"}
     r = json.load(open(rep))
     mine = {"read_s": r["read_s"], "mesh_s": r["tess_s"], "wall_s": wall, "triangles": r["triangles"],
             "volume": sum(i["volume"] for i in r["instances"] if i["kind"] == "solid"),
             "area": sum(i["area"] for i in r["instances"])}
-    tol = r["tolerance_mm"]
+    tol = r["tolerance_mm"] / args.mine_scale
     try:
         occ = occt_run(path, tol, 0.5)
     except Exception as e:
@@ -84,7 +84,7 @@ def one(path, args):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", required=True); ap.add_argument("--ref", required=True); ap.add_argument("--out", required=True)
-    ap.add_argument("--rel", type=float, default=0.0005); ap.add_argument("-j", type=int, default=8); ap.add_argument("files", nargs="+")
+    ap.add_argument("--rel", type=float, default=0.0005); ap.add_argument("--mine-scale", type=float, default=1.0); ap.add_argument("-j", type=int, default=8); ap.add_argument("files", nargs="+")
     args = ap.parse_args()
     files = []
     for f in args.files:

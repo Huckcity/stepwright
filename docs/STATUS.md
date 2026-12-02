@@ -40,3 +40,7 @@ Final run (commit 74d4ff0): 7,505 / 7,610 files clean (98.6 %); KiCad 7,199 / 7,
 - Sphere/torus faces whose single loop violates the ISO loop-orientation convention (one NIST file) take the other cap; OpenCascade repairs these heuristically.
 - Self-overlapping sliver faces in a few KiCad models leak.
 - Not implemented: STEP AP242 PMI/annotations, IGES 114 bicubic patches, IGES 308/408 subfigure instancing.
+
+## Community & Directory Listings (2026-12-02)
+
+- `mlightcad/awesome-cad` PR #39 (open): https://github.com/mlightcad/awesome-cad/pull/39
